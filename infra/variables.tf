@@ -28,4 +28,25 @@ variable "db_password" {
   sensitive   = true
 }
 
+variable "app_origin" {
+  description = "Public frontend URL (without final slash), e.g.: https://closelinkit.nubiraweather.date"
+  type        = string
+}
 
+variable "cookie_secure" {
+  description = "true when using HTTPS, false in plain HTTP"
+  type        = bool
+  default     = true
+}
+
+variable "jwt_secret" {
+  description = "Secret key to sign JWTs (openssl rand -base64 32)"
+  type        = string
+  sensitive   = true
+}
+
+variable "image_tag" {
+  description = "Docker images tag in GHCR"
+  type        = string
+  default     = "latest"
+}
