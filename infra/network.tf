@@ -103,6 +103,31 @@ resource "aws_route_table_association" "db_b" {
   route_table_id = aws_route_table.private.id
 }
 
+resource "aws_eip" "nat" {
+  domain = "vpc"
+
+  tags = {
+    Name = "closelinkit-nat-eip"
+  }
+}
+
+resource "aws_nat_gateway" "main" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public.id
+
+  depends_on = [aws_internet_gateway.main]
+
+  tags = {
+    Name = "closelinkit-nat-gw"
+  }
+}
+
+resource "aws_route" "private_nat" {
+  route_table_id         = aws_route_table.private.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.main.id
+}
+
 # Security Groups
 resource "aws_security_group" "web" {
   name        = "closelinkit-web"
@@ -174,3 +199,4 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_api" {
   to_port                      = 5432
   ip_protocol                  = "tcp"
 }
+
