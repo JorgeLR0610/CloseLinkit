@@ -39,7 +39,7 @@ resource "aws_iam_instance_profile" "api" {
   role = aws_iam_role.api.name
 }
 
-# Role for EC2 Web (only SSM) ---
+# Role for EC2 Web (only SSM)
 resource "aws_iam_role" "web" {
   name               = "closelinkit-web-role"
   assume_role_policy = data.aws_iam_policy_document.ec2_assume_role.json

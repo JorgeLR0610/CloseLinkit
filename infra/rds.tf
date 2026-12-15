@@ -28,7 +28,6 @@ resource "aws_db_instance" "main" {
   publicly_accessible = false
   multi_az            = false
 
-  # Pensado para entorno de pruebas: permite un `terraform destroy` rápido y limpio
   backup_retention_period = 0
   skip_final_snapshot     = true
   deletion_protection     = false
