@@ -34,3 +34,7 @@ output "api_instance_id" {
 output "web_instance_id" {
   value = aws_instance.web.id
 }
+
+output "rds_address" {
+  value = aws_db_instance.main.address
+}

@@ -45,7 +45,6 @@ resource "aws_instance" "api" {
 
 set -euo pipefail
 
-dnf update -y
 dnf install -y docker
 systemctl enable --now docker
 usermod -aG docker ec2-user
@@ -75,6 +74,8 @@ umask 077
 } > /opt/closelinkit/.env
 
 cd /opt/closelinkit
+docker compose pull
+docker compose run --rm api -migrate
 docker compose up -d
 EOF
 
@@ -99,7 +100,6 @@ resource "aws_instance" "web" {
 
 set -euo pipefail
 
-dnf update -y
 dnf install -y docker
 systemctl enable --now docker
 usermod -aG docker ec2-user
