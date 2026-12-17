@@ -5,4 +5,6 @@ services:
       API_UPSTREAM: "${API_UPSTREAM}"
     restart: unless-stopped
     ports:
-      - "80:8080"
+      - "443:8443"
+    volumes:
+      - ./certs:/etc/nginx/certs:ro

@@ -52,3 +52,9 @@ dist
 dist-ssr
 *.local
 
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json

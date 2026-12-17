@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/JorgeLR0610/CloseLinkit/db"
 	"github.com/JorgeLR0610/CloseLinkit/docs"
 	"github.com/JorgeLR0610/CloseLinkit/internal/api/v1"
 	"github.com/JorgeLR0610/CloseLinkit/internal/generator"
@@ -20,11 +22,26 @@ import (
 )
 
 func main() {
+	migrateOnly := flag.Bool("migrate", false, "run database migrations and exit")
+	flag.Parse()
 
 	// Text logger during development
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+
+	if *migrateOnly {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		logger.Info("running database migrations")
+		err := db.MigrateUp(ctx, os.Getenv("DB_URL"))
+		cancel()
+		if err != nil {
+			logger.Error("database migration failed", slog.Any("error", err))
+			os.Exit(1)
+		}
+		logger.Info("database migrations completed")
+		return
+	}
 
 	// Load allowed origins env var
 	corsOriginRaw := os.Getenv("ALLOWED_ORIGINS")
