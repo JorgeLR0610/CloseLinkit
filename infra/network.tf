@@ -139,12 +139,35 @@ resource "aws_security_group" "web" {
   }
 }
 
-resource "aws_vpc_security_group_ingress_rule" "web_http" {
+locals {
+  # Cloudflare official IPv4 ranges (https://www.cloudflare.com/ips-v4)
+  cloudflare_ipv4_cidrs = [
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "108.162.192.0/18",
+    "131.0.72.0/22",
+    "141.101.64.0/18",
+    "162.158.0.0/15",
+    "172.64.0.0/13",
+    "173.245.48.0/20",
+    "188.114.96.0/20",
+    "190.93.240.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+  ]
+}
+
+resource "aws_vpc_security_group_ingress_rule" "web_https_cloudflare" {
+  for_each = toset(local.cloudflare_ipv4_cidrs)
+
   security_group_id = aws_security_group.web.id
-  description       = "Allow HTTP from anywhere"
-  cidr_ipv4         = "0.0.0.0/0"
-  from_port         = 80
-  to_port           = 80
+  description       = "Allow HTTPS only from Cloudflare (${each.value})"
+  cidr_ipv4         = each.value
+  from_port         = 443
+  to_port           = 443
   ip_protocol       = "tcp"
 }
 

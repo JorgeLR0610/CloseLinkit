@@ -50,3 +50,15 @@ variable "image_tag" {
   type        = string
   default     = "latest"
 }
+
+variable "cloudflare_origin_cert" {
+  description = "Cloudflare Origin Certificate (PEM)"
+  type        = string
+  sensitive   = true
+}
+
+variable "cloudflare_origin_key" {
+  description = "Cloudflare Origin Private Key (PEM)"
+  type        = string
+  sensitive   = true
+}

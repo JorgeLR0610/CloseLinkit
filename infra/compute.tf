@@ -26,6 +26,18 @@ resource "aws_ssm_parameter" "jwt_secret" {
   value = var.jwt_secret
 }
 
+resource "aws_ssm_parameter" "web_origin_cert" {
+  name  = "/closelinkit/web/origin_cert"
+  type  = "SecureString"
+  value = var.cloudflare_origin_cert
+}
+
+resource "aws_ssm_parameter" "web_origin_key" {
+  name  = "/closelinkit/web/origin_key"
+  type  = "SecureString"
+  value = var.cloudflare_origin_key
+}
+
 # API EC2 (private subnet)
 resource "aws_instance" "api" {
   ami                         = data.aws_ami.al2023.id
@@ -93,7 +105,10 @@ resource "aws_instance" "web" {
   iam_instance_profile        = aws_iam_instance_profile.web.name
   user_data_replace_on_change = true
 
-  depends_on = [aws_route.public_internet]
+  depends_on = [
+    aws_route.public_internet,
+    aws_iam_role_policy.api_ssm_read,
+  ]
 
   user_data = <<EOF
 #!/usr/bin/env bash
@@ -108,6 +123,13 @@ mkdir -p /usr/local/lib/docker/cli-plugins
 curl -fsSL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 \
   -o /usr/local/lib/docker/cli-plugins/docker-compose
 chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+mkdir -p /opt/closelinkit/certs
+aws ssm get-parameter --region "${var.aws_region}" --name "${aws_ssm_parameter.web_origin_cert.name}" --with-decryption --query 'Parameter.Value' --output text > /opt/closelinkit/certs/origin.crt
+aws ssm get-parameter --region "${var.aws_region}" --name "${aws_ssm_parameter.web_origin_key.name}" --with-decryption --query 'Parameter.Value' --output text > /opt/closelinkit/certs/origin.key
+chown -R 101:101 /opt/closelinkit/certs
+chmod 644 /opt/closelinkit/certs/origin.crt
+chmod 400 /opt/closelinkit/certs/origin.key
 
 mkdir -p /opt/closelinkit
 cat <<'COMPOSE_EOF' > /opt/closelinkit/compose.yaml

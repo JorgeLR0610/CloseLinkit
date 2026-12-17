@@ -50,6 +50,19 @@ resource "aws_iam_role_policy_attachment" "web_ssm_core" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+data "aws_iam_policy_document" "web_ssm_read" {
+  statement {
+    actions   = ["ssm:GetParameter", "ssm:GetParameters"]
+    resources = ["arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/closelinkit/web/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "web_ssm_read" {
+  name   = "closelinkit-web-ssm-read"
+  role   = aws_iam_role.web.id
+  policy = data.aws_iam_policy_document.web_ssm_read.json
+}
+
 resource "aws_iam_instance_profile" "web" {
   name = "closelinkit-web-profile"
   role = aws_iam_role.web.name
