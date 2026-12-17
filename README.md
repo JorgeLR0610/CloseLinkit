@@ -5,7 +5,7 @@
 
 CloseLinkit is a URL shortening service composed of a Go backend, a React frontend, and a PostgreSQL database. It exposes a REST API and a web client that allows users to create, retrieve, manage, and resolve shortened URLs with authentication, link claiming, and lifecycle management.
 
-> **Current Version:** v0.3.1
+> **Current Version:** v0.4.0
 
 <table>
   <tr>
@@ -35,25 +35,28 @@ CloseLinkit is a URL shortening service composed of a Go backend, a React fronte
 - **Anonymous URL Claiming:** Automatically transfers URLs created as a guest into user accounts upon signup or login.
 - **Protected Statistics & Analytics:** Authenticated access to click tracking and creation timestamps.
 - **Automated Background Cleanup:** Background goroutines periodically purge expired anonymous URLs (every 12h) and expired refresh tokens (every 1h).
+- **Embedded Database Migrations:** Goose SQL migrations embedded directly into the Go binary (`-migrate` CLI flag), allowing the Distroless container to migrate private databases without host-side Go/Goose tooling.
 - **Interactive Swagger UI:** Interactive OpenAPI 3.0 documentation embedded directly at `/docs/`.
-- **Production Containerization:** Hardened distroless runtime container for the Go API (`gcr.io/distroless/static-debian13:nonroot`, ADR 0011) and an unprivileged Nginx container for the frontend (`nginxinc/nginx-unprivileged:1.30.5-alpine3.24`, ADR 0012) serving static assets and reverse-proxying requests.
+- **Production Containerization & TLS:** Hardened distroless runtime container for the Go API (`gcr.io/distroless/static-debian13:nonroot`, ADR 0011) and an unprivileged Nginx container for the frontend (`nginxinc/nginx-unprivileged:1.30.5-alpine3.24`, ADR 0012) terminating HTTPS/TLS on port `8443` with Cloudflare Origin Certificates, `CF-Connecting-IP` real-IP restoration, and 1-year immutable asset caching.
+- **AWS Infrastructure as Code:** Terraform configuration in `infra/` (ADR 0013) provisioning a tiered VPC, private API and RDS subnets, NAT Gateway, Cloudflare-restricted Security Groups, SSM Parameter Store secrets, and SSM Session Manager access.
 - **Automated GHCR Publishing:** GitHub Actions workflow building and publishing both `closelinkit-api` and `closelinkit-frontend` container images on release tags.
   
 ## Tech Stack
 
 | Component | Technology | Version / Tooling |
 | :--- | :--- | :--- |
-| **Backend** | Go (`net/http`) | 1.26.2 (Runtime) / 1.26.8 (Builder) |
-| **Frontend** | React + TypeScript + Vite | React 19.3 / Vite 8.3 / Router 8.4 |
-| **Web Server & Reverse Proxy** | Nginx (`nginxinc/nginx-unprivileged`) | 1.30.5-alpine3.24 |
+| **Backend** | Go (`net/http`) | 1.26.2 (`toolchain 1.26.12`, Builder 1.26.11) |
+| **Frontend** | React + TypeScript + Vite | React 19.3 / Vite 8.4 / Router 8.5 / TS 7.0 |
+| **Web Server & Reverse Proxy** | Nginx (`nginxinc/nginx-unprivileged`) | 1.30.5-alpine3.24 (HTTP/2 + TLSv1.2/1.3) |
 | **Database** | PostgreSQL | 18.4 |
 | **SQL Code Generator** | `sqlc` | v1.31.1 |
-| **Database Migrations** | `goose` | v3.27.3 |
-| **Security & Authentication** | Argon2id, JWT (`golang-jwt/jwt/v5`) | RFC 7519 / RFC 9106 |
+| **Database Migrations** | `goose` | v3.27.3 (CLI & embedded Go migrator) |
+| **Security & Authentication** | Argon2id, JWT (`golang-jwt/jwt/v5`), Cloudflare Origin TLS | RFC 7519 / RFC 9106 |
 | **Security & Vulnerabilities** | `govulncheck` | Standard Go Tooling |
-| **Testing Frameworks** | Vitest, React Testing Library, MSW | v5 / v16 / v2 |
-| **Linters & Formatters** | `oxlint`, `oxfmt` | v1.85 / v0.70 |
+| **Testing Frameworks** | Vitest, React Testing Library, MSW | v5.1 / v16.3 / v3.0 |
+| **Linters & Formatters** | `oxlint`, `oxfmt` | v1.96 / v0.81 |
 | **Container & Runtime** | Docker Compose, Distroless Static, Nginx Alpine | ADR 0011 / ADR 0012 |
+| **Infrastructure as Code** | Terraform / AWS | `>= 1.6.0` / AWS Provider `~> 5.0` (ADR 0013) |
 
 ## Architecture & Data Flow
 
@@ -65,19 +68,20 @@ graph TD
     Root --> Docs["docs/ (Architecture, ADRs, Changelog)"]
     Root --> Frontend["frontend/ (React 19 + TypeScript + Vite)"]
     Root --> Server["server/ (Go Backend)"]
+    Root --> Infra["infra/ (Terraform AWS VPC, RDS, EC2, IAM & SSM)"]
     Root --> Deploy["deploy/ (AWS EC2 Compose files, env templates & Guide)"]
     Root --> Compose["compose.yaml (Local Development)"]
     Root --> Workflows[".github/workflows/ (CI & Docker Publish)"]
     Root --> Scripts["scripts/ (Automated scripts)"]
     
-    Server --> Cmd["cmd/CloseLinkit/ (Main entry point & cleanup jobs)"]
+    Server --> Cmd["cmd/CloseLinkit/ (Main entry point, -migrate & cleanup jobs)"]
     Server --> Internal["internal/"]
     Internal --> API["api/v1/ (HTTP Handlers & DTOs)"]
     Internal --> Middleware["middleware/ (Auth, CORS, RateLimiter, ClientIP)"]
     Internal --> Service["service/ (Business logic & Shortcode generator)"]
     Internal --> Security["security/ (Argon2id & JWT token management)"]
     Internal --> Repo["repository/ (SQLC DB Layer)"]
-    Server --> DB["db/migrations/ (Goose SQL Migrations 001-005)"]
+    Server --> DB["db/ (Goose SQL Migrations 001-005 & embedded migrator)"]
     Server --> ServerDocs["docs/ (OpenAPI spec & embedded Swagger UI)"]
 
     Frontend --> DockerFiles["Dockerfile (Prod Nginx) / Dockerfile.dev (Local Vite)"]
@@ -212,14 +216,14 @@ To stop services, execute:
 docker compose down
 ```
 
-### Production Deployment (AWS EC2 + RDS)
+### Production Deployment (AWS EC2 + RDS + Cloudflare TLS)
 
-For production environments, CloseLinkit separates concerns across independent AWS infrastructure components:
-- **Frontend EC2**: Runs the React SPA behind an unprivileged Nginx reverse proxy (`deploy/compose.web.yaml`).
-- **Backend API EC2**: Runs the Go REST API in a hardened Distroless container (`deploy/compose.api.yaml`).
-- **Database**: Managed AWS RDS PostgreSQL instance.
+For production environments, CloseLinkit separates concerns across independent AWS infrastructure components provisioned with Terraform (`infra/`) and orchestrated with Docker Compose (`deploy/`):
+- **Frontend EC2 (Public Subnet + EIP)**: Runs the React SPA behind an unprivileged Nginx TLS reverse proxy (`deploy/compose.web.yaml`, `443:8443`) using a Cloudflare Origin Certificate, with ingress restricted to Cloudflare IPv4 CIDRs.
+- **Backend API EC2 (Private Subnet)**: Runs the Go REST API in a hardened Distroless container (`deploy/compose.api.yaml`, `8080:8080`) with automated `-migrate` execution on startup.
+- **Database**: Managed AWS RDS PostgreSQL 18 instance in private DB subnets.
 
-Both EC2 instances communicate securely over private VPC IPs. For complete setup, Security Group rules, database migrations, and environment templates, see the [Production Deployment Guide](deploy/README.md).
+Both EC2 instances communicate securely over private VPC IPs, load secrets from AWS SSM Parameter Store, and are managed via AWS SSM Session Manager (no SSH exposed). See the [Terraform Infrastructure Guide](infra/README.md) and the [Production Deployment Guide](deploy/README.md).
 
 ## API Endpoints
 
@@ -301,9 +305,10 @@ Based on our planned evolution in [`docs/architecture.md`](/docs/architecture.md
 - [x] **User Authentication**: JWT-based authentication with secure HttpOnly cookie session handling and Argon2id hashing.
 - [x] **User Accounts & Link Management**: Link ownership, anonymous URL claiming, per-user listing, and link deletion (editing pending).
 - [x] **Hardened Containers & CI/CD**: Distroless API image (ADR 0011), unprivileged Nginx frontend image with reverse proxy (ADR 0012), vulnerability audits (`govulncheck`), and automated multi-image GHCR publishing via GitHub Actions.
+- [x] **AWS Cloud Infrastructure & TLS**: Terraform IaC (`infra/`, ADR 0013) with tiered VPC, private API/RDS subnets, NAT Gateway, SSM Parameter Store + Session Manager, embedded `-migrate` execution, and Cloudflare Origin TLS termination on Nginx.
 - [ ] **Custom Short URLs**: Allow users to specify custom aliases for shortened links.
 - [ ] **Link Editing**: Updating destination URLs for existing shortened links.
-- [ ] **Cloud Deployment**: AWS deployment on EC2 and Kubernetes manifests.
+- [ ] **Kubernetes Manifests**: Kubernetes deployment manifests for multi-replica orchestration.
 
 ## License
 

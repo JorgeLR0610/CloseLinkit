@@ -68,20 +68,24 @@ and acts as a reverse proxy forwarding `/api/`, 7-character short codes (`~ "^/[
 Swagger documentation (`/docs/`, `/openapi.yaml`) to the Go backend upstream (`API_UPSTREAM`). This allows
 same-origin cookie handling without CORS complexity and unifies containerized deployment on EC2.
 
-### AWS Multi-Tier EC2 + RDS Deployment Topology
+### AWS Multi-Tier EC2 + RDS + Cloudflare TLS Topology
 
-Production deployment isolates tiers across distinct AWS infrastructure resources within the same VPC:
-- **Frontend EC2 Instance**: Runs `deploy/compose.web.yaml` (unprivileged Nginx + React SPA) mapping port `80:8080`.
-- **Backend API EC2 Instance**: Runs `deploy/compose.api.yaml` (Go Distroless API container) exposing port `8080:8080`. Security Group rules restrict inbound traffic on port 8080 to the Frontend Security Group only.
-- **AWS RDS PostgreSQL**: Managed database instance accessible on port 5432 only by the Backend API Security Group. Migrations are executed with Goose (`make migrate-up`) from an authorized workstation prior to launching the API container.
+Production deployment isolates tiers across distinct AWS infrastructure resources provisioned by Terraform (`infra/`, ADR 0013) within a single VPC (`10.0.0.0/16`):
+- **Frontend EC2 Instance (`t3.micro`, Public Subnet + Elastic IP)**: Runs `deploy/compose.web.yaml` (unprivileged Nginx + React SPA) mapping port `443:8443` with HTTP/2 and TLSv1.2/TLSv1.3 using a Cloudflare Origin Certificate mounted at `/etc/nginx/certs`. Ingress TCP `443` is restricted to Cloudflare's published IPv4 CIDR ranges (no port `80` or SSH `22`).
+- **Backend API EC2 Instance (`t3.micro`, Private Subnet)**: Runs `deploy/compose.api.yaml` (Go Distroless API container) exposing port `8080:8080` with outbound egress via a NAT Gateway. Security Group rules restrict inbound TCP `8080` to the Frontend Security Group (`closelinkit-web`) only.
+- **AWS RDS PostgreSQL 18 (`db.t4g.micro`, Private DB Subnets)**: Managed database instance accessible on port `5432` only by the Backend API Security Group (`closelinkit-api`), with backups and deletion protection disabled in `infra/rds.tf` to allow fast `terraform destroy` during testing.
+- **Secrets & Shell Access**: Secrets (`db_url`, `jwt_secret`, `origin_cert`, `origin_key`) are stored as `SecureString` parameters in AWS SSM Parameter Store and injected by `user_data` on boot. Both EC2 instances use IAM instance profiles with `AmazonSSMManagedInstanceCore` for shell access via AWS SSM Session Manager without SSH.
 - **Inter-service Communication (`API_UPSTREAM`)**: Because both EC2 instances reside within the same VPC, `API_UPSTREAM` specifies the private IP of the API instance and must include `:8080` (e.g., `<api_private_ip>:8080`).
-- **Public Short Links (`BASE_URL`)**: `BASE_URL` on the API must be configured as the public frontend address (e.g., `http://<frontend_public_ip>`), ensuring generated short URLs (`BASE_URL/<shortCode>`) resolve through the Nginx proxy.
-- **Session Cookie Security (`COOKIE_SECURE`)**: Configured as `false` when testing over raw HTTP using EC2 IP addresses (to prevent modern browsers from discarding the HttpOnly refresh token cookie), and set to `true` when custom domains with HTTPS/TLS termination are introduced.
+- **Public Short Links (`BASE_URL`) & Cookie Security (`COOKIE_SECURE`)**: `BASE_URL` and `ALLOWED_ORIGINS` point to the public HTTPS origin behind Cloudflare (e.g., `https://closelinkit.example.com`), and `COOKIE_SECURE=true` is enabled for TLS-terminated production traffic.
+
+### Embedded Database Migrations (`-migrate` Flag)
+
+Goose SQL migrations (`server/db/migrations/*.sql`) are embedded into the Go binary via `//go:embed` (`server/db/embed.go`, `server/db/migrate.go`). Passing `-migrate` (`docker compose run --rm api -migrate`) executes `db.MigrateUp` with a 2-minute timeout and exits. This allows the Distroless API container inside the private subnet to apply schema migrations automatically during `user_data` bootstrap without installing Go/Goose on the host or exposing RDS port `5432` externally.
 
 ### Client IP Resolution and Proxy Trusting (`TRUST_PROXY`)
 
-Client IP extraction is centralized in `server/internal/middleware/clientIP.go`:
-- **Nginx Forwarding**: `frontend/default.conf.template` sets `proxy_set_header X-Real-IP $remote_addr;`.
+Client IP extraction spans Cloudflare, Nginx, and Go (`server/internal/middleware/clientIP.go`):
+- **Cloudflare -> Nginx**: `frontend/default.conf.template` trusts Cloudflare's IPv4 CIDR ranges (`set_real_ip_from`), extracts the visitor IP from `real_ip_header CF-Connecting-IP;`, and forwards `proxy_set_header X-Real-IP $remote_addr;` to the API upstream.
 - **Proxy Trusting Flag**: Controlled via the boolean environment variable `TRUST_PROXY=true|false` (evaluated once in `main.go`).
 - **IP Validation & Security**: When `TRUST_PROXY=true`, the `X-Real-IP` header is parsed with `net.ParseIP`. Only valid IP addresses are accepted; malformed headers automatically fall back to the connection's `RemoteAddr`.
 - **Untrusted / Development Environments**: When `TRUST_PROXY=false` (default in dev), `X-Real-IP` is ignored, preventing IP spoofing from clients sending arbitrary headers directly to the API.
