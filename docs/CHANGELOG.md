@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.4.0
+## v0.4.2
+- Implemented automated Continuous Deployment (CD) to AWS via GitHub Actions (`.github/workflows/docker-publish.yaml`, ADR 0014): on `v*.*.*` tag pushes after building and pushing GHCR images, assumes an IAM role via OIDC (`aws-actions/configure-aws-credentials@v6.3.3`), validates strict semver `X.Y.Z`, serializes deployments under `deploy-production`, updates `IMAGE_TAG` sequentially over SSM Run Command on `closelinkit-api` (with `-migrate`) then `closelinkit-web`, and prunes dangling images.
+- Added Terraform CD resources (`infra/cd.tf`, `infra/variables.tf`, `infra/outputs.tf`): GitHub Actions OIDC identity provider, `closelinkit-github-deploy-role` restricted to `refs/tags/v*`, scoped `closelinkit-github-deploy-policy`, `github_repository` variable, and `github_deploy_role_arn` output.
+- Updated dependencies: Go builder image `golang:1.26.12`, `goose/v3` `v3.30.2`, `golang.org/x/crypto` `v0.61.0`, `golang.org/x/vuln` `v1.11.0`, and frontend packages (`vite` `8.4.2`, `react-router` `8.5.4`, `msw` `3.0.10`, `jsdom` `31.3.0`, `oxlint` `1.97.0`, `oxfmt` `0.82.0`, `@testing-library/user-event` `14.6.15`, `@types/node` `24.19.5`).
+
+## v0.4.1 (released)
+- Fixed Nginx TLS listener directive (`frontend/default.conf.template`: `listen 8443 ssl;`) and updated `frontend/Dockerfile` (`EXPOSE 8443`).
+
+## v0.4.0 (released)
 - Added AWS Infrastructure as Code with Terraform (`infra/`, ADR 0013): VPC with public/private subnets, NAT Gateway, tiered Security Groups, AWS RDS PostgreSQL 18, `t3.micro` EC2 instances for API (private subnet) and Web (public subnet + Elastic IP), IAM instance profiles with SSM Session Manager, and SSM Parameter Store secrets.
 - Configured Nginx (`frontend/default.conf.template`, `deploy/compose.web.yaml`) for HTTPS/TLS termination on port `8443` (mapped `443:8443`) with HTTP/2 and Cloudflare Origin Certificates, restricting web ingress to Cloudflare IPv4 ranges.
 - Added Cloudflare real client IP restoration in Nginx (`set_real_ip_from` + `CF-Connecting-IP` forwarded as `X-Real-IP`) and 1-year immutable caching for `/assets/`.

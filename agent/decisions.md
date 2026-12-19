@@ -91,6 +91,14 @@ Client IP extraction spans Cloudflare, Nginx, and Go (`server/internal/middlewar
 - **Untrusted / Development Environments**: When `TRUST_PROXY=false` (default in dev), `X-Real-IP` is ignored, preventing IP spoofing from clients sending arbitrary headers directly to the API.
 - **Context Propagation**: Resolved IP is stored in `r.Context()` with `clientIPKey{}`. Consumers (`RateLimiting`, `RequestLogging`) access it via `GetClientIP(r)`, which safely falls back to `RemoteAddr` when the middleware was not invoked (e.g. in isolated unit tests).
 
+### Automated CD via GitHub Actions OIDC + AWS SSM (`infra/cd.tf`, ADR 0014)
+
+Application rollouts after initial Terraform bootstrap are automated in `.github/workflows/docker-publish.yaml` (`deploy` job):
+- **Keyless Auth & Tag Gating**: Uses GitHub Actions OIDC (`id-token: write`) to assume `closelinkit-github-deploy-role` with no static IAM keys. The trust policy locks `sub` to `repo:${var.github_repository}:ref:refs/tags/v*` (case-sensitive), preventing branch pushes or PRs from deploying.
+- **Transport without SSH**: Reaches both the private API instance and the public Web instance via `ssm:SendCommand` (`AWS-RunShellScript`, scoped to the two exact EC2 instance ARNs), avoiding SSH port `22` or a bastion host. (`ec2:DescribeInstances` and `ssm:GetCommandInvocation` stay `*` as required by AWS.)
+- **Serialization & Ordering**: `concurrency: { group: deploy-production, cancel-in-progress: false }` prevents overlapping deployments. The workflow strictly validates `IMAGE_TAG` as `X.Y.Z`, deploys `closelinkit-api` first (updating `.env`, pulling, running `api -migrate`, restarting, pruning dangling images), and then deploys `closelinkit-web`.
+- **Configuration Coupling**: Requires GitHub Actions repository variables `AWS_DEPLOY_ROLE_ARN` and `AWS_REGION`, plus unique running EC2 `Name` tags `closelinkit-api` and `closelinkit-web`.
+
 ## Pending Decisions
 
 * Whether custom short URLs should reuse the current short-code generation service.

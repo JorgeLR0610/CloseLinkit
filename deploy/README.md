@@ -7,7 +7,7 @@ This directory contains the production Docker Compose configurations and environ
 - **Database (AWS RDS PostgreSQL 18)**: Managed relational database inside private DB subnets.
 
 > [!TIP]
-> **Automated Provisioning (Recommended):** The entire AWS topology—VPC, subnets, NAT Gateway, Security Groups, RDS, EC2 instances, SSM Parameter Store secrets, Cloudflare Origin TLS certificates, and automatic `-migrate` execution—is codified in [`infra/`](../infra/README.md) with Terraform. Use this guide if you want to understand the runtime topology or deploy manually onto pre-provisioned hosts.
+> **Automated Provisioning & CD (Recommended):** The entire AWS topology—VPC, subnets, NAT Gateway, Security Groups, RDS, EC2 instances, SSM Parameter Store secrets, Cloudflare Origin TLS certificates, automatic `-migrate` execution, and GitHub Actions OIDC/SSM deployment role—is codified in [`infra/`](../infra/README.md) with Terraform. Once provisioned, pushing a `v*.*.*` tag automatically builds, publishes, and deploys both services via [`.github/workflows/docker-publish.yaml`](../.github/workflows/docker-publish.yaml) (see [ADR 0014](../docs/ADR/0014-github-actions-cd-oidc-ssm.md)). Use the manual steps below to understand the runtime topology or deploy onto pre-provisioned hosts.
 
 ---
 
@@ -75,6 +75,29 @@ To enforce least-privilege access, configure three Security Groups within the sa
 
 ---
 
+## Automated Continuous Deployment (GitHub Actions + OIDC + SSM)
+
+After provisioning the infrastructure with Terraform (`infra/cd.tf`), subsequent releases are deployed automatically with zero static AWS keys:
+
+1. Configure two **GitHub Actions repository variables** (*Settings → Secrets and variables → Actions → Variables*):
+   - `AWS_DEPLOY_ROLE_ARN` = `terraform output -raw github_deploy_role_arn`
+   - `AWS_REGION` = your AWS region (e.g., `us-east-1`)
+2. Push a strict semver release tag:
+   ```bash
+   git tag v0.4.2
+   git push origin v0.4.2
+   ```
+3. The `docker-publish.yaml` workflow:
+   - Builds and pushes `closelinkit-api` and `closelinkit-frontend` to GHCR.
+   - Runs the `deploy` job under `concurrency: deploy-production` (`cancel-in-progress: false`).
+   - Assumes `closelinkit-github-deploy-role` via GitHub OIDC (restricted to `refs/tags/v*`).
+   - Validates `IMAGE_TAG` matches `^[0-9]+\.[0-9]+\.[0-9]+$` and discovers running EC2 instances by `tag:Name`.
+   - Executes `AWS-RunShellScript` via **SSM Run Command** sequentially (polling up to 5 minutes):
+     1. **`closelinkit-api`**: updates `IMAGE_TAG` in `/opt/closelinkit/.env`, pulls images, runs `docker compose run --rm api -migrate`, runs `docker compose up -d`, and prunes dangling images.
+     2. **`closelinkit-web`**: updates `IMAGE_TAG` in `/opt/closelinkit/.env`, pulls images, runs `docker compose up -d`, and prunes dangling images.
+
+---
+
 ## Step 1: Deploy Backend API (Private EC2 Instance)
 
 1. Connect to the Backend EC2 instance using **AWS SSM Session Manager** (or your private-network management session):
@@ -92,7 +115,7 @@ To enforce least-privilege access, configure three Security Groups within the sa
 
 4. Create `.env` based on `.env.api.example` with restrictive permissions (`umask 077`):
    ```env
-   IMAGE_TAG=0.4.0
+   IMAGE_TAG=0.4.2
 
    # Database connection string to AWS RDS
    DB_URL=postgres://<db_user>:<db_password>@<rds_endpoint>:5432/<db_name>?sslmode=require
@@ -156,7 +179,7 @@ To enforce least-privilege access, configure three Security Groups within the sa
 
 4. Copy `deploy/compose.web.yaml` as `compose.yaml` and create `.env` based on `.env.web.example`:
    ```env
-   IMAGE_TAG=0.4.0
+   IMAGE_TAG=0.4.2
 
    # Backend API target: Private IP of the API EC2 instance WITH port 8080
    API_UPSTREAM=<backend-ec2-private-ip>:8080
@@ -213,3 +236,8 @@ To enforce least-privilege access, configure three Security Groups within the sa
   - Verify `closelinkit-db` Security Group allows TCP `5432` from `closelinkit-api`.
   - Ensure `DB_URL` matches the RDS endpoint, credentials, and `?sslmode=require`.
   - Re-run `docker compose run --rm api -migrate` on the API instance to inspect Goose output.
+
+- **GitHub Actions `deploy` job failures:**
+  - **OIDC / `AssumeRoleWithWebIdentity` denied:** Confirm `AWS_DEPLOY_ROLE_ARN` and `AWS_REGION` are set in GitHub Actions repository variables, `infra/cd.tf` has been applied, the push is a `refs/tags/v*` tag, and `var.github_repository` matches the exact case-sensitive `Owner/Repo` string.
+  - **No running EC2 instance found:** Verify the instances are running and keep `tag:Name` set to `closelinkit-api` and `closelinkit-web`.
+  - **SSM command failure or timeout:** Check the `StandardOutputContent`/`StandardErrorContent` printed in the workflow logs, or inspect the host via AWS SSM Session Manager (`docker compose logs` in `/opt/closelinkit`).
