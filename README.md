@@ -5,7 +5,7 @@
 
 CloseLinkit is a URL shortening service composed of a Go backend, a React frontend, and a PostgreSQL database. It exposes a REST API and a web client that allows users to create, retrieve, manage, and resolve shortened URLs with authentication, link claiming, and lifecycle management.
 
-> **Current Version:** v0.4.2
+> **Current Version:** v0.4.3
 
 <table>
   <tr>

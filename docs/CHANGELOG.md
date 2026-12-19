@@ -1,6 +1,9 @@
 # Changelog
 
-## v0.4.2
+## v0.4.3 (released)
+- Fixed the `deploy` job condition in `.github/workflows/docker-publish.yaml` to explicitly check `!cancelled()`, `needs.api.result == 'success'`, and `needs.frontend.result == 'success'` on `v*.*.*` tag pushes, preventing skipped deployments caused by skipped PR path-filter jobs.
+
+## v0.4.2 (released)
 - Implemented automated Continuous Deployment (CD) to AWS via GitHub Actions (`.github/workflows/docker-publish.yaml`, ADR 0014): on `v*.*.*` tag pushes after building and pushing GHCR images, assumes an IAM role via OIDC (`aws-actions/configure-aws-credentials@v6.3.3`), validates strict semver `X.Y.Z`, serializes deployments under `deploy-production`, updates `IMAGE_TAG` sequentially over SSM Run Command on `closelinkit-api` (with `-migrate`) then `closelinkit-web`, and prunes dangling images.
 - Added Terraform CD resources (`infra/cd.tf`, `infra/variables.tf`, `infra/outputs.tf`): GitHub Actions OIDC identity provider, `closelinkit-github-deploy-role` restricted to `refs/tags/v*`, scoped `closelinkit-github-deploy-policy`, `github_repository` variable, and `github_deploy_role_arn` output.
 - Updated dependencies: Go builder image `golang:1.26.12`, `goose/v3` `v3.30.2`, `golang.org/x/crypto` `v0.61.0`, `golang.org/x/vuln` `v1.11.0`, and frontend packages (`vite` `8.4.2`, `react-router` `8.5.4`, `msw` `3.0.10`, `jsdom` `31.3.0`, `oxlint` `1.97.0`, `oxfmt` `0.82.0`, `@testing-library/user-event` `14.6.15`, `@types/node` `24.19.5`).
