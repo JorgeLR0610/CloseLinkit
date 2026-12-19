@@ -181,7 +181,7 @@ The response follows the same path in reverse.
 - Unprivileged Nginx runtime image for frontend (`nginxinc/nginx-unprivileged:1.30.5-alpine3.24`, ADR 0012) configured for TLSv1.2/1.3 (`listen 8443 ssl;`, `EXPOSE 8443`, HTTP/2) with Cloudflare Origin Certificate and `/assets/` immutable caching.
 - CI/CD via GitHub Actions (`docker-publish.yaml`, ADR 0014):
   - Path-filtered container build checks on pull requests; builds and publishes `closelinkit-api` and `closelinkit-frontend` to GHCR on `v*.*.*` tags.
-  - Automated `deploy` job using OIDC (`aws-actions/configure-aws-credentials@v6.3.3` assuming `closelinkit-github-deploy-role`), serialized via `concurrency: deploy-production`, with strict semver validation (`X.Y.Z`).
+  - Automated `deploy` job gated on `!cancelled() && needs.api.result == 'success' && needs.frontend.result == 'success'` on `refs/tags/v*` pushes (avoiding skips from PR path-filter jobs), using OIDC (`aws-actions/configure-aws-credentials@v6.3.3` assuming `closelinkit-github-deploy-role`), serialized via `concurrency: deploy-production`, with strict semver validation (`X.Y.Z`).
   - Sequential rollout over AWS SSM Run Command (`AWS-RunShellScript`, polling up to 5 minutes): updates `IMAGE_TAG` and deploys `closelinkit-api` (with `-migrate`) first, then `closelinkit-web`, pruning dangling images on both hosts.
 - AWS Infrastructure as Code with Terraform (`infra/`, ADR 0013, ADR 0014):
   - VPC (`10.0.0.0/16`) with public subnet (`web` + NAT Gateway), private API subnet (`api`), and dual-AZ private DB subnets (`db_a`, `db_b`).

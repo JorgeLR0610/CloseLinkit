@@ -84,12 +84,12 @@ After provisioning the infrastructure with Terraform (`infra/cd.tf`), subsequent
    - `AWS_REGION` = your AWS region (e.g., `us-east-1`)
 2. Push a strict semver release tag:
    ```bash
-   git tag v0.4.2
-   git push origin v0.4.2
+   git tag v0.4.3
+   git push origin v0.4.3
    ```
 3. The `docker-publish.yaml` workflow:
    - Builds and pushes `closelinkit-api` and `closelinkit-frontend` to GHCR.
-   - Runs the `deploy` job under `concurrency: deploy-production` (`cancel-in-progress: false`).
+   - Runs the `deploy` job only when `!cancelled()` and both `api` and `frontend` succeed, under `concurrency: deploy-production` (`cancel-in-progress: false`).
    - Assumes `closelinkit-github-deploy-role` via GitHub OIDC (restricted to `refs/tags/v*`).
    - Validates `IMAGE_TAG` matches `^[0-9]+\.[0-9]+\.[0-9]+$` and discovers running EC2 instances by `tag:Name`.
    - Executes `AWS-RunShellScript` via **SSM Run Command** sequentially (polling up to 5 minutes):
@@ -115,7 +115,7 @@ After provisioning the infrastructure with Terraform (`infra/cd.tf`), subsequent
 
 4. Create `.env` based on `.env.api.example` with restrictive permissions (`umask 077`):
    ```env
-   IMAGE_TAG=0.4.2
+   IMAGE_TAG=0.4.3
 
    # Database connection string to AWS RDS
    DB_URL=postgres://<db_user>:<db_password>@<rds_endpoint>:5432/<db_name>?sslmode=require
@@ -179,7 +179,7 @@ After provisioning the infrastructure with Terraform (`infra/cd.tf`), subsequent
 
 4. Copy `deploy/compose.web.yaml` as `compose.yaml` and create `.env` based on `.env.web.example`:
    ```env
-   IMAGE_TAG=0.4.2
+   IMAGE_TAG=0.4.3
 
    # Backend API target: Private IP of the API EC2 instance WITH port 8080
    API_UPSTREAM=<backend-ec2-private-ip>:8080
