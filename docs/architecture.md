@@ -20,7 +20,8 @@ The system exposes a REST API and a web client that allows users to create, retr
 | Migrations Tool | goose (CLI + embedded Go migrator) |
 | Security & Auth | Argon2id, JWT (golang-jwt/jwt/v5), Cloudflare Origin TLS |
 | Containerization | Docker Compose, Distroless Static (ADR 0011), Nginx Alpine (ADR 0012) |
-| Infrastructure as Code | Terraform (`>= 1.6.0`), AWS (`VPC`, `EC2`, `RDS`, `SSM`) |
+| Infrastructure as Code | Terraform (`>= 1.6.0`), AWS (`VPC`, `EC2`, `RDS`, `SSM`, `IAM OIDC`) |
+| CI/CD | GitHub Actions, AWS OIDC, SSM Run Command |
 
 ---
 
@@ -177,16 +178,39 @@ The response follows the same path in reverse.
 - CI: backend (tests, golangci-lint, govulncheck), frontend (tests, lint, format check),
   secrets scan.
 - Minimal static distroless runtime image (`gcr.io/distroless/static-debian13:nonroot`, ADR 0011).
-- Unprivileged Nginx runtime image for frontend (`nginxinc/nginx-unprivileged:1.30.5-alpine3.24`, ADR 0012) configured for TLSv1.2/1.3 (`8443`, HTTP/2) with Cloudflare Origin Certificate and `/assets/` immutable caching.
-- API and Frontend Docker images published to GHCR on `v*.*.*` tags (`docker-publish.yaml`)
-  with path-filtered change detection on pull requests.
-- AWS Infrastructure as Code with Terraform (`infra/`, ADR 0013):
+- Unprivileged Nginx runtime image for frontend (`nginxinc/nginx-unprivileged:1.30.5-alpine3.24`, ADR 0012) configured for TLSv1.2/1.3 (`listen 8443 ssl;`, `EXPOSE 8443`, HTTP/2) with Cloudflare Origin Certificate and `/assets/` immutable caching.
+- CI/CD via GitHub Actions (`docker-publish.yaml`, ADR 0014):
+  - Path-filtered container build checks on pull requests; builds and publishes `closelinkit-api` and `closelinkit-frontend` to GHCR on `v*.*.*` tags.
+  - Automated `deploy` job using OIDC (`aws-actions/configure-aws-credentials@v6.3.3` assuming `closelinkit-github-deploy-role`), serialized via `concurrency: deploy-production`, with strict semver validation (`X.Y.Z`).
+  - Sequential rollout over AWS SSM Run Command (`AWS-RunShellScript`, polling up to 5 minutes): updates `IMAGE_TAG` and deploys `closelinkit-api` (with `-migrate`) first, then `closelinkit-web`, pruning dangling images on both hosts.
+- AWS Infrastructure as Code with Terraform (`infra/`, ADR 0013, ADR 0014):
   - VPC (`10.0.0.0/16`) with public subnet (`web` + NAT Gateway), private API subnet (`api`), and dual-AZ private DB subnets (`db_a`, `db_b`).
   - Frontend EC2 instance (`t3.micro`, public subnet + Elastic IP) running Nginx TLS reverse proxy and React SPA (`deploy/compose.web.yaml`, `443:8443`).
   - Backend API EC2 instance (`t3.micro`, private subnet) running minimal Go Distroless container (`deploy/compose.api.yaml`, `8080:8080`) with automated `-migrate` execution on boot.
   - Managed AWS RDS PostgreSQL 18 (`db.t4g.micro`, encrypted `gp3`) accessible only from the API Security Group.
   - Tiered least-privilege Security Groups (web ingress `443` restricted to Cloudflare IPv4 CIDRs; no SSH port `22`).
   - Secrets stored in AWS SSM Parameter Store (`SecureString`) and administrative access via AWS SSM Session Manager.
+  - GitHub OIDC identity provider and scoped IAM deployment role (`infra/cd.tf`) restricted to `refs/tags/v*`, with `ssm:SendCommand` scoped to `AWS-RunShellScript` and the `api`/`web` instance ARNs.
+
+### CD Release Flow
+
+```text
+git push origin vX.Y.Z
+        │
+        ▼
+GitHub Actions: api + frontend jobs (build & push to GHCR)
+        │
+        ▼
+GitHub Actions: deploy job (concurrency: deploy-production)
+  - OIDC AssumeRoleWithWebIdentity -> closelinkit-github-deploy-role
+  - Validate semver X.Y.Z & resolve running instances by tag:Name
+        │
+        ├──▶ 1. SSM SendCommand -> closelinkit-api (private subnet)
+        │       IMAGE_TAG update -> pull -> api -migrate -> up -d -> image prune
+        │
+        └──▶ 2. SSM SendCommand -> closelinkit-web (public subnet)
+                IMAGE_TAG update -> pull -> up -d -> image prune
+```
 
 ### Planned
 - Kubernetes manifests

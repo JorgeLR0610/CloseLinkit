@@ -1,22 +1,23 @@
 # Current State
 
-**Version:** v0.4.0 · **Branch:** infra/implement-iac
-**Stack:** Go + PostgreSQL (Goose, sqlc) + React/TS/Vite + Nginx + Terraform (AWS). See `docs/architecture.md`.
+**Version:** v0.4.2 · **Branch:** feat/implement-cd
+**Stack:** Go + PostgreSQL (Goose, sqlc) + React/TS/Vite + Nginx + Terraform (AWS) + GitHub Actions CD. See `docs/architecture.md`.
 
 ## Done
 Auth (register/login/refresh/logout), user URL listing and deletion, anonymous URL expiry
 with cleanup jobs, cookie-based refresh, unified `/` view, URL claiming, stats authentication,
 minimal Distroless API container (ADR 0011), production frontend container with unprivileged
-Nginx TLS reverse proxy (ADR 0012, ADR 0013), multi-image GHCR publishing workflow, ClientIP
-middleware with `TRUST_PROXY` and Cloudflare `CF-Connecting-IP` support, embedded Goose SQL
-migrations (`-migrate` flag), and AWS Terraform IaC (`infra/`).
+Nginx TLS reverse proxy (ADR 0012, ADR 0013; `listen 8443 ssl;`, `EXPOSE 8443` fix in `v0.4.1`),
+multi-image GHCR publishing workflow, ClientIP middleware with `TRUST_PROXY` and Cloudflare
+`CF-Connecting-IP` support, embedded Goose SQL migrations (`-migrate` flag), AWS Terraform IaC
+(`infra/`), and automated keyless CD via GitHub Actions OIDC + AWS SSM Run Command (ADR 0014).
 History: `docs/CHANGELOG.md`. Endpoints: `server/docs/openapi.yaml`.
 
 ## Active task
-None (documentation aligned with `infra/implement-iac` ahead of `v0.4.0` release)
+None (documentation aligned with `feat/implement-cd` ahead of `v0.4.2` release)
 
 ## Next steps
-1. Tag and publish `v0.4.0` release.
+1. Merge `feat/implement-cd`, ensure `infra/cd.tf` is applied and GitHub repo variables (`AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`) are set, then tag and push `v0.4.2`.
 2. Edit URLs / per-link analytics and custom aliases (open question in `agent/decisions.md`).
 3. Infra: Kubernetes manifests.
 

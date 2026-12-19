@@ -5,7 +5,7 @@
 
 CloseLinkit is a URL shortening service composed of a Go backend, a React frontend, and a PostgreSQL database. It exposes a REST API and a web client that allows users to create, retrieve, manage, and resolve shortened URLs with authentication, link claiming, and lifecycle management.
 
-> **Current Version:** v0.4.0
+> **Current Version:** v0.4.2
 
 <table>
   <tr>
@@ -39,24 +39,25 @@ CloseLinkit is a URL shortening service composed of a Go backend, a React fronte
 - **Interactive Swagger UI:** Interactive OpenAPI 3.0 documentation embedded directly at `/docs/`.
 - **Production Containerization & TLS:** Hardened distroless runtime container for the Go API (`gcr.io/distroless/static-debian13:nonroot`, ADR 0011) and an unprivileged Nginx container for the frontend (`nginxinc/nginx-unprivileged:1.30.5-alpine3.24`, ADR 0012) terminating HTTPS/TLS on port `8443` with Cloudflare Origin Certificates, `CF-Connecting-IP` real-IP restoration, and 1-year immutable asset caching.
 - **AWS Infrastructure as Code:** Terraform configuration in `infra/` (ADR 0013) provisioning a tiered VPC, private API and RDS subnets, NAT Gateway, Cloudflare-restricted Security Groups, SSM Parameter Store secrets, and SSM Session Manager access.
-- **Automated GHCR Publishing:** GitHub Actions workflow building and publishing both `closelinkit-api` and `closelinkit-frontend` container images on release tags.
+- **Automated CI/CD & GHCR Publishing:** GitHub Actions workflow building and publishing both `closelinkit-api` and `closelinkit-frontend` container images to GHCR, then deploying sequentially to AWS EC2 (API with `-migrate` → Web) on `v*.*.*` release tags using keyless OIDC authentication and SSM Run Command (ADR 0014).
   
 ## Tech Stack
 
 | Component | Technology | Version / Tooling |
 | :--- | :--- | :--- |
-| **Backend** | Go (`net/http`) | 1.26.2 (`toolchain 1.26.12`, Builder 1.26.11) |
+| **Backend** | Go (`net/http`) | 1.26.2 (`toolchain` / Builder 1.26.12) |
 | **Frontend** | React + TypeScript + Vite | React 19.3 / Vite 8.4 / Router 8.5 / TS 7.0 |
 | **Web Server & Reverse Proxy** | Nginx (`nginxinc/nginx-unprivileged`) | 1.30.5-alpine3.24 (HTTP/2 + TLSv1.2/1.3) |
 | **Database** | PostgreSQL | 18.4 |
 | **SQL Code Generator** | `sqlc` | v1.31.1 |
-| **Database Migrations** | `goose` | v3.27.3 (CLI & embedded Go migrator) |
+| **Database Migrations** | `goose` | v3.30.2 (CLI & embedded Go migrator) |
 | **Security & Authentication** | Argon2id, JWT (`golang-jwt/jwt/v5`), Cloudflare Origin TLS | RFC 7519 / RFC 9106 |
 | **Security & Vulnerabilities** | `govulncheck` | Standard Go Tooling |
 | **Testing Frameworks** | Vitest, React Testing Library, MSW | v5.1 / v16.3 / v3.0 |
-| **Linters & Formatters** | `oxlint`, `oxfmt` | v1.96 / v0.81 |
+| **Linters & Formatters** | `oxlint`, `oxfmt` | v1.97 / v0.82 |
 | **Container & Runtime** | Docker Compose, Distroless Static, Nginx Alpine | ADR 0011 / ADR 0012 |
 | **Infrastructure as Code** | Terraform / AWS | `>= 1.6.0` / AWS Provider `~> 5.0` (ADR 0013) |
+| **CI/CD** | GitHub Actions / AWS OIDC + SSM | `docker-publish.yaml` / `infra/cd.tf` (ADR 0014) |
 
 ## Architecture & Data Flow
 
@@ -71,7 +72,7 @@ graph TD
     Root --> Infra["infra/ (Terraform AWS VPC, RDS, EC2, IAM & SSM)"]
     Root --> Deploy["deploy/ (AWS EC2 Compose files, env templates & Guide)"]
     Root --> Compose["compose.yaml (Local Development)"]
-    Root --> Workflows[".github/workflows/ (CI & Docker Publish)"]
+    Root --> Workflows[".github/workflows/ (CI, GHCR Publish & AWS CD)"]
     Root --> Scripts["scripts/ (Automated scripts)"]
     
     Server --> Cmd["cmd/CloseLinkit/ (Main entry point, -migrate & cleanup jobs)"]
@@ -304,7 +305,7 @@ Based on our planned evolution in [`docs/architecture.md`](/docs/architecture.md
 - [x] **Analytics Dashboard**: Analytics panel displaying total click counts and creation timestamp.
 - [x] **User Authentication**: JWT-based authentication with secure HttpOnly cookie session handling and Argon2id hashing.
 - [x] **User Accounts & Link Management**: Link ownership, anonymous URL claiming, per-user listing, and link deletion (editing pending).
-- [x] **Hardened Containers & CI/CD**: Distroless API image (ADR 0011), unprivileged Nginx frontend image with reverse proxy (ADR 0012), vulnerability audits (`govulncheck`), and automated multi-image GHCR publishing via GitHub Actions.
+- [x] **Hardened Containers & CI/CD**: Distroless API image (ADR 0011), unprivileged Nginx frontend image with reverse proxy (ADR 0012), vulnerability audits (`govulncheck`), multi-image GHCR publishing, and automated keyless CD to AWS via GitHub Actions OIDC + SSM Run Command (ADR 0014).
 - [x] **AWS Cloud Infrastructure & TLS**: Terraform IaC (`infra/`, ADR 0013) with tiered VPC, private API/RDS subnets, NAT Gateway, SSM Parameter Store + Session Manager, embedded `-migrate` execution, and Cloudflare Origin TLS termination on Nginx.
 - [ ] **Custom Short URLs**: Allow users to specify custom aliases for shortened links.
 - [ ] **Link Editing**: Updating destination URLs for existing shortened links.
