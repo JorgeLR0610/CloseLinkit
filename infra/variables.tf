@@ -62,3 +62,9 @@ variable "cloudflare_origin_key" {
   type        = string
   sensitive   = true
 }
+
+variable "github_repository" {
+  description = "GitHub repository in Owner/Repo format (case-sensitive for OIDC)"
+  type        = string
+  default     = "JorgeLR0610/CloseLinkit"
+}
