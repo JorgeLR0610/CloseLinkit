@@ -99,6 +99,13 @@ Application rollouts after initial Terraform bootstrap are automated in `.github
 - **Serialization & Ordering**: `concurrency: { group: deploy-production, cancel-in-progress: false }` prevents overlapping deployments. The workflow strictly validates `IMAGE_TAG` as `X.Y.Z`, deploys `closelinkit-api` first (updating `.env`, pulling, running `api -migrate`, restarting, pruning dangling images), and then deploys `closelinkit-web`.
 - **Configuration Coupling**: Requires GitHub Actions repository variables `AWS_DEPLOY_ROLE_ARN` and `AWS_REGION`, plus unique running EC2 `Name` tags `closelinkit-api` and `closelinkit-web`.
 
+### Custom Short Codes & Destination URL Editing (ADR 0015)
+
+- **Schema & Generator Separation**: Goose migration `006_expand_short_code_length.sql` widens `urls.short_code` from `VARCHAR(7)` to `VARCHAR(32)`. Custom aliases do **not** reuse `ShortCodeGenerator`; the generator continues producing 7-character Base62 codes when `custom_code` is omitted or blank.
+- **Custom Code Validation & Access**: Only authenticated users may supply `custom_code` on `POST /api/v1/shorten` (guests receive `401 Unauthorized`). Aliases must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}[a-zA-Z0-9]$` (3–32 chars, case-sensitive), must not match case-insensitive reserved route words (`login`, `signup`, `api`, `docs`, `assets`, etc. → `400 Bad Request`), and return `409 Conflict` without retrying if already taken.
+- **Destination Editing Semantics**: `PATCH /api/v1/urls/{shortCode}` (`RequireAuth`, `PATCH` enabled in `CORSMiddleware`) updates only `original_url` via `WHERE short_code = $2 AND user_id = $3`, keeping `short_code`, `click_count`, and `created_at` intact. Returns `404 Not Found` (not `403`) if 0 rows match, matching `DELETE` anti-enumeration semantics.
+- **Nginx Precedence**: `frontend/default.conf.template` defines exact `location = /login` and `location = /signup` blocks ahead of the broadened short-code regex (`^/[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}[a-zA-Z0-9]$`) so SPA reloads never proxy to the Go redirect handler.
+
 ## Pending Decisions
 
-* Whether custom short URLs should reuse the current short-code generation service.
+* None currently.

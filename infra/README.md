@@ -32,7 +32,7 @@ Create a `terraform.tfvars` file in `infra/` (gitignored — **never commit secr
 aws_region             = "us-east-1"
 app_origin             = "https://closelinkit.example.com"
 cookie_secure          = true
-image_tag              = "0.4.3"
+image_tag              = "0.5.0"
 db_password            = "<strong-postgres-password>"
 jwt_secret             = "<output-of-openssl-rand-base64-32>"
 cloudflare_origin_cert = <<-EOT

@@ -5,7 +5,7 @@
 
 CloseLinkit is a URL shortening service composed of a Go backend, a React frontend, and a PostgreSQL database. It exposes a REST API and a web client that allows users to create, retrieve, manage, and resolve shortened URLs with authentication, link claiming, and lifecycle management.
 
-> **Current Version:** v0.4.3
+> **Current Version:** v0.5.0
 
 <table>
   <tr>
@@ -28,10 +28,10 @@ CloseLinkit is a URL shortening service composed of a Go backend, a React fronte
 
 ## Main Features
 
-- **URL Shortening & Expiration:** Easily shorten long URLs. Authenticated links are permanent; anonymous links automatically expire after 7 days.
-- **Fast Redirection:** High-performance HTTP 302 redirection from 7-character Base62 short codes to target URLs.
+- **URL Shortening, Custom Aliases & Expiration:** Easily shorten long URLs. Authenticated links are permanent and support optional custom aliases (3–32 characters, ADR 0015); anonymous links automatically expire after 7 days.
+- **Fast Redirection:** High-performance HTTP 302 redirection from 7-character Base62 short codes or custom aliases to target URLs.
 - **User Authentication & Accounts:** Secure registration and login using Argon2id password hashing, constant-time simulation against timing attacks, memory-only JWT access tokens, and rotating HttpOnly cookie refresh tokens (ADR 0010).
-- **Link Management & Ownership:** Authenticated users can list all their shortened URLs, track individual statistics, and delete links with instant feedback.
+- **Link Management & Ownership:** Authenticated users can list all their shortened URLs, edit destination URLs inline without breaking existing short codes, track individual statistics, and delete links with instant feedback.
 - **Anonymous URL Claiming:** Automatically transfers URLs created as a guest into user accounts upon signup or login.
 - **Protected Statistics & Analytics:** Authenticated access to click tracking and creation timestamps.
 - **Automated Background Cleanup:** Background goroutines periodically purge expired anonymous URLs (every 12h) and expired refresh tokens (every 1h).
@@ -82,7 +82,7 @@ graph TD
     Internal --> Service["service/ (Business logic & Shortcode generator)"]
     Internal --> Security["security/ (Argon2id & JWT token management)"]
     Internal --> Repo["repository/ (SQLC DB Layer)"]
-    Server --> DB["db/ (Goose SQL Migrations 001-005 & embedded migrator)"]
+    Server --> DB["db/ (Goose SQL Migrations 001-006 & embedded migrator)"]
     Server --> ServerDocs["docs/ (OpenAPI spec & embedded Swagger UI)"]
 
     Frontend --> DockerFiles["Dockerfile (Prod Nginx) / Dockerfile.dev (Local Vite)"]
@@ -236,9 +236,10 @@ The Go backend exposes a clean REST API. Full request/response schemas and inter
 | `POST` | `/api/v1/auth/login` | Authenticates user credentials and returns JWT access + refresh tokens |
 | `POST` | `/api/v1/auth/refresh` | Refreshes an expired access token using a valid refresh token |
 | `POST` | `/api/v1/auth/logout` | Revokes the refresh token and ends the session |
-| `POST` | `/api/v1/shorten` | Shortens a long URL (optionally associates with authenticated user if Bearer token is provided) |
+| `POST` | `/api/v1/shorten` | Shortens a long URL (optionally associates with authenticated user and accepts `custom_code` if Bearer token is provided) |
 | `GET` | `/api/v1/urls` | Retrieves all shortened URLs for the authenticated user (Requires Bearer token) |
 | `POST` | `/api/v1/urls/claim` | Claims anonymous URLs for the authenticated user and removes expiration (Requires Bearer token) |
+| `PATCH` | `/api/v1/urls/{shortCode}` | Updates the destination URL of a shortened link owned by the authenticated user (Requires Bearer token) |
 | `DELETE` | `/api/v1/urls/{shortCode}` | Deletes a shortened URL owned by the authenticated user (Requires Bearer token) |
 | `GET` | `/api/v1/{shortCode}/stats` | Retrieves access counts and statistics for a short code (Requires Bearer token) |
 | `GET` | `/{shortCode}` | Resolves short code and issues an HTTP 302 redirect to original URL |
@@ -304,11 +305,11 @@ Based on our planned evolution in [`docs/architecture.md`](/docs/architecture.md
 
 - [x] **Analytics Dashboard**: Analytics panel displaying total click counts and creation timestamp.
 - [x] **User Authentication**: JWT-based authentication with secure HttpOnly cookie session handling and Argon2id hashing.
-- [x] **User Accounts & Link Management**: Link ownership, anonymous URL claiming, per-user listing, and link deletion (editing pending).
+- [x] **User Accounts & Link Management**: Link ownership, anonymous URL claiming, per-user listing, inline destination editing, and link deletion.
 - [x] **Hardened Containers & CI/CD**: Distroless API image (ADR 0011), unprivileged Nginx frontend image with reverse proxy (ADR 0012), vulnerability audits (`govulncheck`), multi-image GHCR publishing, and automated keyless CD to AWS via GitHub Actions OIDC + SSM Run Command (ADR 0014).
 - [x] **AWS Cloud Infrastructure & TLS**: Terraform IaC (`infra/`, ADR 0013) with tiered VPC, private API/RDS subnets, NAT Gateway, SSM Parameter Store + Session Manager, embedded `-migrate` execution, and Cloudflare Origin TLS termination on Nginx.
-- [ ] **Custom Short URLs**: Allow users to specify custom aliases for shortened links.
-- [ ] **Link Editing**: Updating destination URLs for existing shortened links.
+- [x] **Custom Short URLs**: Allow authenticated users to specify custom aliases (`3-32` characters, ADR 0015) for shortened links.
+- [x] **Link Editing**: Updating destination URLs (`PATCH /api/v1/urls/{shortCode}`, ADR 0015) for existing shortened links while preserving short codes and analytics.
 - [ ] **Kubernetes Manifests**: Kubernetes deployment manifests for multi-replica orchestration.
 
 ## License
