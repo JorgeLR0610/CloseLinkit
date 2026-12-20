@@ -606,4 +606,144 @@ describe("App Component", () => {
       expect(screen.getByText("15")).toBeInTheDocument();
     });
   });
+
+  it("allows authenticated user to create a shortened URL with a custom alias", async () => {
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      user: { id: "123", email: "user@example.com", created_at: "" },
+      accessToken: "user-jwt-token",
+      isLoading: false,
+      isAuthenticated: true,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    });
+    vi.spyOn(authService, "getUserURLs")
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          original_url: "https://example.com/custom-target",
+          short_code: "my-custom",
+          short_url: "http://localhost:8080/my-custom",
+          created_at: "2026-12-20T12:00:00Z",
+          click_count: 0,
+        },
+      ]);
+    const shortenSpy = vi.spyOn(urlServices, "shortenURL").mockResolvedValue({
+      shortURL: "http://localhost:8080/my-custom",
+      expiresAt: null,
+    });
+
+    renderApp("/");
+
+    fireEvent.change(screen.getByPlaceholderText(/paste your link here/i), {
+      target: { value: "https://example.com/custom-target" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/my-custom-link/i), {
+      target: { value: "my-custom" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /shorten url/i }));
+
+    await waitFor(() => {
+      expect(shortenSpy).toHaveBeenCalledWith(
+        "https://example.com/custom-target",
+        "user-jwt-token",
+        "my-custom",
+      );
+      expect(screen.getByText("https://example.com/custom-target")).toBeInTheDocument();
+    });
+  });
+
+  it("allows authenticated user to edit destination URL and updates list state", async () => {
+    const mockURLs = [
+      {
+        original_url: "https://example.com/old-destination",
+        short_code: "my-link",
+        short_url: "http://localhost:8080/my-link",
+        created_at: "2026-12-01T10:00:00Z",
+        click_count: 4,
+      },
+    ];
+
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      user: { id: "123", email: "user@example.com", created_at: "" },
+      accessToken: "user-jwt-token",
+      isLoading: false,
+      isAuthenticated: true,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    });
+    vi.spyOn(authService, "getUserURLs").mockResolvedValue(mockURLs);
+    const updateSpy = vi.spyOn(urlServices, "updateURL").mockResolvedValue({
+      original_url: "https://example.com/new-destination",
+      short_code: "my-link",
+      short_url: "http://localhost:8080/my-link",
+      created_at: "2026-12-01T10:00:00Z",
+      click_count: 4,
+    });
+
+    renderApp("/");
+
+    await waitFor(() => {
+      expect(screen.getByText("https://example.com/old-destination")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /edit url/i }));
+    fireEvent.change(screen.getByLabelText("Destination URL"), {
+      target: { value: "https://example.com/new-destination" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save url/i }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        "my-link",
+        "https://example.com/new-destination",
+        "user-jwt-token",
+      );
+      expect(screen.getByText("https://example.com/new-destination")).toBeInTheDocument();
+      expect(toast.success).toHaveBeenCalledWith("URL updated!");
+    });
+  });
+
+  it("shows error toast and keeps edit form open when URL update fails", async () => {
+    const mockURLs = [
+      {
+        original_url: "https://example.com/old-destination",
+        short_code: "my-link",
+        short_url: "http://localhost:8080/my-link",
+        created_at: "2026-12-01T10:00:00Z",
+        click_count: 4,
+      },
+    ];
+
+    vi.spyOn(AuthContextModule, "useAuth").mockReturnValue({
+      user: { id: "123", email: "user@example.com", created_at: "" },
+      accessToken: "user-jwt-token",
+      isLoading: false,
+      isAuthenticated: true,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    });
+    vi.spyOn(authService, "getUserURLs").mockResolvedValue(mockURLs);
+    vi.spyOn(urlServices, "updateURL").mockRejectedValue(new Error("Not found"));
+
+    renderApp("/");
+
+    await waitFor(() => {
+      expect(screen.getByText("https://example.com/old-destination")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /edit url/i }));
+    fireEvent.change(screen.getByLabelText("Destination URL"), {
+      target: { value: "https://example.com/new-destination" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save url/i }));
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("Not found");
+      expect(screen.getByLabelText("Destination URL")).toBeInTheDocument();
+      expect(screen.getByText("https://example.com/old-destination")).toBeInTheDocument();
+    });
+  });
 });

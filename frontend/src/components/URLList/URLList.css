@@ -103,6 +103,59 @@
   cursor: not-allowed;
 }
 
+.url-item-edit {
+  border-top: 1px solid var(--surface-border);
+  background: rgba(15, 23, 42, 0.4);
+  padding: 14px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.url-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.url-edit-input {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--surface-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  outline: none;
+  min-width: 0;
+}
+
+.url-edit-input:focus {
+  border-color: var(--accent-color);
+}
+
+.btn-save {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+}
+
+.btn-save:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.url-edit-error {
+  color: #ef4444;
+  font-size: 0.85rem;
+  margin: 0;
+  text-align: left;
+  font-weight: 500;
+}
+
 .url-item-stats {
   border-top: 1px solid var(--surface-border);
   background: rgba(15, 23, 42, 0.4);

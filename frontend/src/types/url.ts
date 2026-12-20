@@ -37,3 +37,15 @@ export type ClaimURLsResponse = {
   claimedCount: number;
   shortCodes: string[];
 };
+
+export type UpdateURLRequest = {
+  url: string;
+};
+
+export type UpdateURLAPIResponse = {
+  original_url: string;
+  short_code: string;
+  short_url: string;
+  created_at: string;
+  click_count: number;
+};

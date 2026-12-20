@@ -5,6 +5,7 @@ import type {
   ShortenURLResponse,
   ClaimURLsAPIResponse,
   ClaimURLsResponse,
+  UpdateURLAPIResponse,
   URLItem,
 } from "../types/url";
 import request from "./apiClient";
@@ -12,18 +13,25 @@ import request from "./apiClient";
 export async function shortenURL(
   originalURL: string,
   accessToken?: string,
+  customCode?: string,
 ): Promise<ShortenURLResponse> {
   const headers: Record<string, string> = {};
   if (accessToken) {
     headers["Authorization"] = `Bearer ${accessToken}`;
   }
 
+  const trimmedCode = customCode?.trim();
+  const payload: { url: string; custom_code?: string } = {
+    url: originalURL,
+  };
+  if (trimmedCode) {
+    payload.custom_code = trimmedCode;
+  }
+
   const data = await request<ShortenURLAPIResponse>("/api/v1/shorten", {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      url: originalURL,
-    }),
+    body: JSON.stringify(payload),
   });
 
   return {
@@ -121,5 +129,22 @@ export async function deleteURL(shortCode: string, accessToken: string): Promise
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
+  });
+}
+
+export async function updateURL(
+  shortCode: string,
+  originalURL: string,
+  accessToken: string,
+): Promise<UpdateURLAPIResponse> {
+  const code = shortCode.split("/").pop() || shortCode;
+  return request<UpdateURLAPIResponse>(`/api/v1/urls/${encodeURIComponent(code)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      url: originalURL,
+    }),
   });
 }

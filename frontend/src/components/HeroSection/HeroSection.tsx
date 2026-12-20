@@ -2,52 +2,17 @@ import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import "./HeroSection.css";
 import toast from "react-hot-toast";
-import * as ipaddr from "ipaddr.js";
+import { isValidURL, validateCustomCode } from "../../utils/validation";
 
 interface Props {
-  onShorten: (url: string) => Promise<boolean>;
+  onShorten: (url: string, customCode?: string) => Promise<boolean>;
+  isAuthenticated?: boolean;
 }
 
-export default function HeroSection({ onShorten }: Props) {
+export default function HeroSection({ onShorten, isAuthenticated = false }: Props) {
   const [url, setURL] = useState("");
+  const [customCode, setCustomCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  function isValidHost(hostname: string): boolean {
-    if (
-      hostname === "localhost" ||
-      hostname === "" ||
-      !hostname.includes(".") ||
-      hostname.endsWith(".")
-    ) {
-      return false;
-    }
-
-    try {
-      const ip = ipaddr.parse(hostname);
-      if (ip.range() === "loopback" || ip.range() === "linkLocal" || ip.range() === "private") {
-        return false;
-      }
-    } catch {
-      return true;
-    }
-
-    return true;
-  }
-
-  function isValidURL(url: string): boolean {
-    const trimmedURL = url.trim();
-
-    try {
-      const parsedURL = new URL(trimmedURL);
-
-      return (
-        (parsedURL.protocol === "https:" || parsedURL.protocol === "http:") &&
-        isValidHost(parsedURL.hostname)
-      );
-    } catch {
-      return false;
-    }
-  }
 
   const handleSubmit = async (e: SyntheticEvent) => {
     e.preventDefault();
@@ -57,12 +22,24 @@ export default function HeroSection({ onShorten }: Props) {
       return;
     }
 
+    const trimmedCustomCode = isAuthenticated ? customCode.trim() : "";
+    if (trimmedCustomCode) {
+      const customCodeError = validateCustomCode(trimmedCustomCode);
+      if (customCodeError) {
+        setError(customCodeError);
+        return;
+      }
+    }
+
     setError(null);
 
-    const isSuccess = await onShorten(url);
+    const isSuccess = trimmedCustomCode
+      ? await onShorten(url, trimmedCustomCode)
+      : await onShorten(url);
 
     if (isSuccess) {
       setURL("");
+      setCustomCode("");
       toast.success("Short URL created!");
     }
   };
@@ -72,22 +49,45 @@ export default function HeroSection({ onShorten }: Props) {
       <h1 className="hero-title">URL shortening service</h1>
       <p className="hero-subtitle">Fast, secure, and incredibly easy to use.</p>
 
-      <form className="hero-form glass-panel" onSubmit={handleSubmit}>
-        <input
-          type="text"
-          required
-          placeholder="Paste your link here"
-          className="hero-input"
-          value={url}
-          onChange={(e) => {
-            setURL(e.target.value);
-            if (error) setError(null);
-          }}
-        />
+      <form className="hero-form-wrapper" onSubmit={handleSubmit}>
+        <div className="hero-form glass-panel">
+          <input
+            type="text"
+            required
+            placeholder="Paste your link here"
+            className="hero-input"
+            value={url}
+            onChange={(e) => {
+              setURL(e.target.value);
+              if (error) setError(null);
+            }}
+          />
 
-        <button type="submit" className="hero-btn">
-          Shorten URL
-        </button>
+          <button type="submit" className="hero-btn">
+            Shorten URL
+          </button>
+        </div>
+
+        {isAuthenticated && (
+          <div className="hero-custom-code glass-panel fade-in">
+            <label htmlFor="custom-alias-input" className="custom-code-prefix">
+              Custom alias (optional) /
+            </label>
+            <input
+              id="custom-alias-input"
+              type="text"
+              maxLength={32}
+              placeholder="my-custom-link"
+              className="custom-code-input"
+              aria-label="Custom alias (optional)"
+              value={customCode}
+              onChange={(e) => {
+                setCustomCode(e.target.value);
+                if (error) setError(null);
+              }}
+            />
+          </div>
+        )}
       </form>
       {error && (
         <p className="hero-error fade-in" role="alert">
