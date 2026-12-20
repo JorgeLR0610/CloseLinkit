@@ -18,12 +18,13 @@ import (
 const InternalErrorMsg = "There was an error on our end. Please try again later"
 
 type URLServicer interface {
-	CreateShortCode(ctx context.Context, originalURL string) (service.CreatedURL, error)
+	CreateShortCode(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error)
 	ResolveShortCode(ctx context.Context, shortCode string) (string, error)
 	GetURLStats(ctx context.Context, shortCode string) (repository.GetURLStatsRow, error)
 	GetURLsByUserID(ctx context.Context, userID uuid.UUID) ([]service.UserURL, error)
 	ClaimURLs(ctx context.Context, userID uuid.UUID, shortCodes []string) ([]string, error)
 	DeleteURLByShortCode(ctx context.Context, shortCode string, userID uuid.UUID) error
+	UpdateURLByShortCode(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error)
 }
 
 type URLHandler struct {
@@ -49,12 +50,7 @@ func (h *URLHandler) writeErrorLogged(w http.ResponseWriter, code int, msg strin
 }
 
 func (h *URLHandler) HandlerCreateURL(w http.ResponseWriter, r *http.Request) {
-
-	type urlCreationParams struct {
-		OriginalURL string `json:"url"`
-	}
-
-	var urlParams urlCreationParams
+	var urlParams CreateURLRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
@@ -63,10 +59,22 @@ func (h *URLHandler) HandlerCreateURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	createdURL, err := h.service.CreateShortCode(r.Context(), urlParams.OriginalURL)
+	createdURL, err := h.service.CreateShortCode(r.Context(), urlParams.OriginalURL, urlParams.CustomCode)
 	if err != nil {
-		if errors.Is(err, service.ErrInvalidURLScheme) || errors.Is(err, service.ErrNoHost) || errors.Is(err, service.ErrInvalidURL) {
+		if errors.Is(err, service.ErrUnauthorizedCustomCode) {
+			h.writeErrorLogged(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if errors.Is(err, service.ErrInvalidURLScheme) ||
+			errors.Is(err, service.ErrNoHost) ||
+			errors.Is(err, service.ErrInvalidURL) ||
+			errors.Is(err, service.ErrInvalidCustomCode) ||
+			errors.Is(err, service.ErrReservedShortCode) {
 			h.writeErrorLogged(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, service.ErrShortCodeAlreadyTaken) {
+			h.writeErrorLogged(w, http.StatusConflict, err.Error())
 			return
 		}
 
@@ -276,4 +284,59 @@ func (h *URLHandler) HandlerDeleteURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.WriteNoContent(w)
+}
+
+func (h *URLHandler) HandlerUpdateURL(w http.ResponseWriter, r *http.Request) {
+	userID, ok := service.UserIDFromContext(r.Context())
+	if !ok {
+		h.writeErrorLogged(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	shortCode := r.PathValue("shortCode")
+
+	var req UpdateURLRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		h.writeErrorLogged(w, http.StatusBadRequest, "The provided URL is invalid or malformed")
+		return
+	}
+
+	updated, err := h.service.UpdateURLByShortCode(r.Context(), shortCode, req.OriginalURL, userID)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidURLScheme) || errors.Is(err, service.ErrNoHost) || errors.Is(err, service.ErrInvalidURL) {
+			h.writeErrorLogged(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, service.ErrNoURLFound) {
+			h.writeErrorLogged(w, http.StatusNotFound, "Not found")
+			return
+		}
+
+		h.writeErrorLogged(w, http.StatusInternalServerError, InternalErrorMsg)
+		h.logger.Error(
+			"could not update user URL",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.String("user_id", userID.String()),
+			slog.Any("error", err),
+		)
+		return
+	}
+
+	if err := response.WriteJSON(w, http.StatusOK, UserURLResponse{
+		OriginalURL: updated.OriginalURL,
+		ShortCode:   updated.ShortCode,
+		ShortURL:    h.baseURL + "/" + updated.ShortCode,
+		CreatedAt:   updated.CreatedAt,
+		ClickCount:  updated.ClickCount,
+	}); err != nil {
+		h.logger.Error(
+			"could not send updated URL response",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Any("error", err),
+		)
+	}
 }

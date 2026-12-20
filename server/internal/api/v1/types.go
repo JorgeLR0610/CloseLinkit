@@ -6,6 +6,15 @@ import (
 	"github.com/JorgeLR0610/CloseLinkit/internal/service"
 )
 
+type CreateURLRequest struct {
+	OriginalURL string `json:"url"`
+	CustomCode  string `json:"custom_code,omitempty"`
+}
+
+type UpdateURLRequest struct {
+	OriginalURL string `json:"url"`
+}
+
 type CreateURLResponse struct {
 	ShortURL  string     `json:"short_url"`
 	ExpiresAt *time.Time `json:"expires_at"`

@@ -148,7 +148,7 @@ paths:
   /api/v1/shorten:
     post:
       summary: Create a shortened URL
-      description: Creates a shortened URL. If a valid Bearer token is provided in the Authorization header, the URL will be linked to the authenticated user.
+      description: Creates a shortened URL. If a valid Bearer token is provided in the Authorization header, the URL will be linked to the authenticated user without expiration and may optionally specify a custom short code (`custom_code`).
       tags:
         - URLs
       security:
@@ -168,7 +168,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/CreateURLResponse"
         "400":
-          description: Bad request or invalid URL format
+          description: Bad request, invalid URL format, invalid custom short code, or reserved custom short code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Authentication required to use a custom short code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Custom short code is already in use
           content:
             application/json:
               schema:
@@ -248,6 +260,57 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
   /api/v1/urls/{shortCode}:
+    patch:
+      summary: Update the destination URL of a shortened link
+      description: Updates the target long URL (`original_url`) for a shortened URL owned by the authenticated user while keeping the short code and analytics intact.
+      tags:
+        - URLs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: shortCode
+          in: path
+          required: true
+          schema:
+            type: string
+          example: aB3dE1z
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateURLRequest"
+      responses:
+        "200":
+          description: URL updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserURLResponse"
+        "400":
+          description: Invalid request payload or invalid target URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing, invalid, or expired authorization token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Short URL not found or not owned by the user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     delete:
       summary: Delete a shortened URL
       description: Deletes a shortened URL owned by the authenticated user.
@@ -374,6 +437,22 @@ components:
           type: string
           format: uri
           example: https://example.com
+        custom_code:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}[a-zA-Z0-9]$"
+          description: Optional custom alias (authenticated users only). 3-32 characters using letters, numbers, hyphens, or underscores, starting and ending with a letter or number.
+          example: my-custom-link
+    UpdateURLRequest:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://example.com/updated-destination
     CreateURLResponse:
       type: object
       properties:

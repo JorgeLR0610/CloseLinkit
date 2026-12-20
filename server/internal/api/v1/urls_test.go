@@ -21,17 +21,18 @@ import (
 
 // mockURLService implements api.URLServicer
 type mockURLService struct {
-	CreateShortCodeFunc      func(ctx context.Context, originalURL string) (service.CreatedURL, error)
+	CreateShortCodeFunc      func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error)
 	ResolveShortCodeFunc     func(ctx context.Context, shortCode string) (string, error)
 	GetURLStatsFunc          func(ctx context.Context, shortCode string) (repository.GetURLStatsRow, error)
 	GetURLsByUserIDFunc      func(ctx context.Context, userID uuid.UUID) ([]service.UserURL, error)
 	ClaimURLsFunc            func(ctx context.Context, userID uuid.UUID, shortCodes []string) ([]string, error)
 	DeleteURLByShortCodeFunc func(ctx context.Context, shortCode string, userID uuid.UUID) error
+	UpdateURLByShortCodeFunc func(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error)
 }
 
-func (m *mockURLService) CreateShortCode(ctx context.Context, originalURL string) (service.CreatedURL, error) {
+func (m *mockURLService) CreateShortCode(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
 	if m.CreateShortCodeFunc != nil {
-		return m.CreateShortCodeFunc(ctx, originalURL)
+		return m.CreateShortCodeFunc(ctx, originalURL, customCode)
 	}
 	return service.CreatedURL{}, nil
 }
@@ -71,6 +72,13 @@ func (m *mockURLService) DeleteURLByShortCode(ctx context.Context, shortCode str
 	return nil
 }
 
+func (m *mockURLService) UpdateURLByShortCode(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error) {
+	if m.UpdateURLByShortCodeFunc != nil {
+		return m.UpdateURLByShortCodeFunc(ctx, shortCode, newOriginalURL, userID)
+	}
+	return service.UserURL{}, nil
+}
+
 func TestURLHandler_HandlerCreateURL(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -88,7 +96,7 @@ func TestURLHandler_HandlerCreateURL(t *testing.T) {
 			requestBody: `{"url":"https://example.com"}`,
 			setupMock: func() *mockURLService {
 				return &mockURLService{
-					CreateShortCodeFunc: func(ctx context.Context, originalURL string) (service.CreatedURL, error) {
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
 						return service.CreatedURL{
 							ShortCode: "abcdef",
 							ExpiresAt: &fixedExp,
@@ -105,7 +113,7 @@ func TestURLHandler_HandlerCreateURL(t *testing.T) {
 			requestBody: `{"url":"https://example.com"}`,
 			setupMock: func() *mockURLService {
 				return &mockURLService{
-					CreateShortCodeFunc: func(ctx context.Context, originalURL string) (service.CreatedURL, error) {
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
 						return service.CreatedURL{
 							ShortCode: "abcdef_noexp",
 							ExpiresAt: nil,
@@ -116,6 +124,26 @@ func TestURLHandler_HandlerCreateURL(t *testing.T) {
 			expectedStatus:    http.StatusCreated,
 			expectedExpiresAt: nil,
 			expectedShortURL:  "http://closelinkit.test/abcdef_noexp",
+		},
+		{
+			name:        "Valid custom short code",
+			requestBody: `{"url":"https://example.com","custom_code":"my-custom"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
+						if customCode != "my-custom" {
+							t.Errorf("expected customCode 'my-custom', got %q", customCode)
+						}
+						return service.CreatedURL{
+							ShortCode: customCode,
+							ExpiresAt: nil,
+						}, nil
+					},
+				}
+			},
+			expectedStatus:    http.StatusCreated,
+			expectedExpiresAt: nil,
+			expectedShortURL:  "http://closelinkit.test/my-custom",
 		},
 		{
 			name:        "Invalid JSON",
@@ -138,7 +166,7 @@ func TestURLHandler_HandlerCreateURL(t *testing.T) {
 			requestBody: `{"url":"://invalid"}`,
 			setupMock: func() *mockURLService {
 				return &mockURLService{
-					CreateShortCodeFunc: func(ctx context.Context, originalURL string) (service.CreatedURL, error) {
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
 						return service.CreatedURL{}, service.ErrInvalidURL
 					},
 				}
@@ -146,11 +174,59 @@ func TestURLHandler_HandlerCreateURL(t *testing.T) {
 			expectedStatus: http.StatusBadRequest,
 		},
 		{
+			name:        "Unauthorized custom code returns 401",
+			requestBody: `{"url":"https://example.com","custom_code":"my-alias"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
+						return service.CreatedURL{}, service.ErrUnauthorizedCustomCode
+					},
+				}
+			},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:        "Invalid custom code returns 400",
+			requestBody: `{"url":"https://example.com","custom_code":"ab"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
+						return service.CreatedURL{}, service.ErrInvalidCustomCode
+					},
+				}
+			},
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:        "Reserved custom code returns 400",
+			requestBody: `{"url":"https://example.com","custom_code":"login"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
+						return service.CreatedURL{}, service.ErrReservedShortCode
+					},
+				}
+			},
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:        "Already taken custom code returns 409",
+			requestBody: `{"url":"https://example.com","custom_code":"taken-alias"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
+						return service.CreatedURL{}, service.ErrShortCodeAlreadyTaken
+					},
+				}
+			},
+			expectedStatus: http.StatusConflict,
+		},
+		{
 			name:        "Internal Server Error",
 			requestBody: `{"url":"https://example.com"}`,
 			setupMock: func() *mockURLService {
 				return &mockURLService{
-					CreateShortCodeFunc: func(ctx context.Context, originalURL string) (service.CreatedURL, error) {
+					CreateShortCodeFunc: func(ctx context.Context, originalURL string, customCode string) (service.CreatedURL, error) {
 						return service.CreatedURL{}, errors.New("db connection lost")
 					},
 				}
@@ -802,6 +878,160 @@ func TestURLHandler_HandlerDeleteURL(t *testing.T) {
 
 			w := httptest.NewRecorder()
 			handler.HandlerDeleteURL(w, req)
+
+			if w.Code != tt.expectedStatus {
+				t.Errorf("expected status %d, got %d", tt.expectedStatus, w.Code)
+			}
+
+			if tt.verifyBody != nil {
+				tt.verifyBody(t, w.Body.Bytes())
+			}
+		})
+	}
+}
+
+func TestURLHandler_HandlerUpdateURL(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	testUserID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	createdAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name           string
+		authenticated  bool
+		shortCode      string
+		requestBody    string
+		setupMock      func() *mockURLService
+		expectedStatus int
+		verifyBody     func(t *testing.T, body []byte)
+	}{
+		{
+			name:          "Successfully updates URL returns 200 with updated UserURLResponse",
+			authenticated: true,
+			shortCode:     "my-link",
+			requestBody:   `{"url":"https://updated.example.com/path"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					UpdateURLByShortCodeFunc: func(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error) {
+						if shortCode != "my-link" {
+							t.Errorf("expected shortCode 'my-link', got %q", shortCode)
+						}
+						if newOriginalURL != "https://updated.example.com/path" {
+							t.Errorf("expected newOriginalURL 'https://updated.example.com/path', got %q", newOriginalURL)
+						}
+						if userID != testUserID {
+							t.Errorf("expected userID %v, got %v", testUserID, userID)
+						}
+						return service.UserURL{
+							OriginalURL: newOriginalURL,
+							ShortCode:   shortCode,
+							CreatedAt:   createdAt,
+							ClickCount:  9,
+						}, nil
+					},
+				}
+			},
+			expectedStatus: http.StatusOK,
+			verifyBody: func(t *testing.T, body []byte) {
+				var resp api.UserURLResponse
+				if err := json.Unmarshal(body, &resp); err != nil {
+					t.Fatalf("could not unmarshal response: %v", err)
+				}
+				if resp.OriginalURL != "https://updated.example.com/path" {
+					t.Errorf("expected original_url 'https://updated.example.com/path', got %q", resp.OriginalURL)
+				}
+				if resp.ShortCode != "my-link" {
+					t.Errorf("expected short_code 'my-link', got %q", resp.ShortCode)
+				}
+				if resp.ShortURL != "http://closelinkit.test/my-link" {
+					t.Errorf("expected short_url 'http://closelinkit.test/my-link', got %q", resp.ShortURL)
+				}
+				if resp.ClickCount != 9 {
+					t.Errorf("expected click_count 9, got %d", resp.ClickCount)
+				}
+			},
+		},
+		{
+			name:           "Unauthenticated request returns 401",
+			authenticated:  false,
+			shortCode:      "my-link",
+			requestBody:    `{"url":"https://updated.example.com"}`,
+			setupMock:      func() *mockURLService { return &mockURLService{} },
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "Malformed JSON returns 400",
+			authenticated:  true,
+			shortCode:      "my-link",
+			requestBody:    `{"url":`,
+			setupMock:      func() *mockURLService { return &mockURLService{} },
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:           "Unknown field returns 400",
+			authenticated:  true,
+			shortCode:      "my-link",
+			requestBody:    `{"url":"https://updated.example.com","extra":true}`,
+			setupMock:      func() *mockURLService { return &mockURLService{} },
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "Invalid target URL returns 400",
+			authenticated: true,
+			shortCode:     "my-link",
+			requestBody:   `{"url":"http://localhost:8080"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					UpdateURLByShortCodeFunc: func(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error) {
+						return service.UserURL{}, service.ErrNoHost
+					},
+				}
+			},
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "Missing or unowned URL returns 404",
+			authenticated: true,
+			shortCode:     "other-link",
+			requestBody:   `{"url":"https://updated.example.com"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					UpdateURLByShortCodeFunc: func(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error) {
+						return service.UserURL{}, service.ErrNoURLFound
+					},
+				}
+			},
+			expectedStatus: http.StatusNotFound,
+		},
+		{
+			name:          "Unexpected service error returns 500",
+			authenticated: true,
+			shortCode:     "my-link",
+			requestBody:   `{"url":"https://updated.example.com"}`,
+			setupMock: func() *mockURLService {
+				return &mockURLService{
+					UpdateURLByShortCodeFunc: func(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (service.UserURL, error) {
+						return service.UserURL{}, errors.New("db error")
+					},
+				}
+			},
+			expectedStatus: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := tt.setupMock()
+			handler := api.NewURLHandler(svc, logger, "http://closelinkit.test")
+
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/urls/"+tt.shortCode, bytes.NewBufferString(tt.requestBody))
+			req.Header.Set("Content-Type", "application/json")
+			req.SetPathValue("shortCode", tt.shortCode)
+			if tt.authenticated {
+				req = req.WithContext(service.ContextWithUserID(req.Context(), testUserID))
+			}
+
+			w := httptest.NewRecorder()
+			handler.HandlerUpdateURL(w, req)
 
 			if w.Code != tt.expectedStatus {
 				t.Errorf("expected status %d, got %d", tt.expectedStatus, w.Code)

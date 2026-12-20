@@ -27,11 +27,13 @@ type mockURLRepository struct {
 	DeleteExpiredURLsFunc     func(ctx context.Context) error
 	ClaimURLsByShortCodesFunc func(ctx context.Context, arg repository.ClaimURLsByShortCodesParams) ([]string, error)
 	DeleteURLByShortCodeFunc  func(ctx context.Context, arg repository.DeleteURLByShortCodeParams) (int64, error)
+	UpdateURLByShortCodeFunc  func(ctx context.Context, arg repository.UpdateURLByShortCodeParams) (repository.UpdateURLByShortCodeRow, error)
 	createURLCalls            int
 	incrementClickCalls       int
 	deleteExpiredURLsCalls    int
 	claimURLsCalls            int
 	deleteURLByShortCodeCalls int
+	updateURLByShortCodeCalls int
 }
 
 func (m *mockURLRepository) CreateURL(ctx context.Context, arg repository.CreateURLParams) (repository.CreateURLRow, error) {
@@ -93,6 +95,14 @@ func (m *mockURLRepository) DeleteURLByShortCode(ctx context.Context, arg reposi
 		return m.DeleteURLByShortCodeFunc(ctx, arg)
 	}
 	return 0, nil
+}
+
+func (m *mockURLRepository) UpdateURLByShortCode(ctx context.Context, arg repository.UpdateURLByShortCodeParams) (repository.UpdateURLByShortCodeRow, error) {
+	m.updateURLByShortCodeCalls++
+	if m.UpdateURLByShortCodeFunc != nil {
+		return m.UpdateURLByShortCodeFunc(ctx, arg)
+	}
+	return repository.UpdateURLByShortCodeRow{}, nil
 }
 
 // Mock for ShortCodeGenerator
@@ -253,7 +263,7 @@ func TestURLService_CreateShortCode(t *testing.T) {
 			repo := tt.setupRepo()
 			srv := service.NewURLService(repo, generator)
 
-			result, err := srv.CreateShortCode(context.Background(), tt.originalURL)
+			result, err := srv.CreateShortCode(context.Background(), tt.originalURL, "")
 
 			if tt.expectedErr != nil {
 				if err == nil {
@@ -303,7 +313,7 @@ func TestURLService_CreateShortCode_WithAuthenticatedUser(t *testing.T) {
 		srv := service.NewURLService(repo, generator)
 		ctx := service.ContextWithUserID(context.Background(), testUserID)
 
-		result, err := srv.CreateShortCode(ctx, "https://example.com")
+		result, err := srv.CreateShortCode(ctx, "https://example.com", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -340,7 +350,7 @@ func TestURLService_CreateShortCode_WithAuthenticatedUser(t *testing.T) {
 
 		srv := service.NewURLService(repo, generator)
 
-		result, err := srv.CreateShortCode(context.Background(), "https://example.com")
+		result, err := srv.CreateShortCode(context.Background(), "https://example.com", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -686,7 +696,7 @@ func TestURLService_CreateShortCode_HostValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := srv.CreateShortCode(context.Background(), tt.rawURL)
+			_, err := srv.CreateShortCode(context.Background(), tt.rawURL, "")
 			if tt.expectedErr != nil {
 				if !errors.Is(err, tt.expectedErr) {
 					t.Errorf("expected error %v, got %v", tt.expectedErr, err)
@@ -1051,6 +1061,264 @@ func TestURLService_DeleteURLByShortCode(t *testing.T) {
 
 		srv := service.NewURLService(repo, generator)
 		err := srv.DeleteURLByShortCode(context.Background(), "validCode", userID)
+		if err == nil || !errors.Is(err, dbErr) {
+			t.Fatalf("expected error wrapping dbErr, got %v", err)
+		}
+	})
+}
+
+func TestURLService_CreateShortCode_CustomCode(t *testing.T) {
+	userID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	authCtx := service.ContextWithUserID(context.Background(), userID)
+
+	t.Run("authenticated user creates URL with valid custom code without calling generator", func(t *testing.T) {
+		generatorCalled := false
+		gen := &mockShortCodeGenerator{
+			GenerateShortCodeFunc: func() (string, error) {
+				generatorCalled = true
+				return "random1", nil
+			},
+		}
+
+		var capturedParams repository.CreateURLParams
+		repo := &mockURLRepository{
+			CreateURLFunc: func(ctx context.Context, arg repository.CreateURLParams) (repository.CreateURLRow, error) {
+				capturedParams = arg
+				return repository.CreateURLRow{
+					ShortCode: arg.ShortCode,
+					ExpiresAt: arg.ExpiresAt,
+				}, nil
+			},
+		}
+
+		srv := service.NewURLService(repo, gen)
+		res, err := srv.CreateShortCode(authCtx, "https://example.com/docs", "  my-Custom_Link1  ")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if generatorCalled {
+			t.Errorf("expected generator not to be called when custom code is provided")
+		}
+		if res.ShortCode != "my-Custom_Link1" {
+			t.Errorf("expected short code 'my-Custom_Link1', got %q", res.ShortCode)
+		}
+		if res.ExpiresAt != nil {
+			t.Errorf("expected nil ExpiresAt for authenticated custom URL, got %v", res.ExpiresAt)
+		}
+		if !capturedParams.UserID.Valid || capturedParams.UserID.Bytes != userID {
+			t.Errorf("expected UserID %v, got %v", userID, capturedParams.UserID.Bytes)
+		}
+		if repo.createURLCalls != 1 {
+			t.Errorf("expected 1 CreateURL call, got %d", repo.createURLCalls)
+		}
+	})
+
+	t.Run("unauthenticated user providing custom code returns ErrUnauthorizedCustomCode", func(t *testing.T) {
+		repo := &mockURLRepository{}
+		gen := &mockShortCodeGenerator{}
+		srv := service.NewURLService(repo, gen)
+
+		_, err := srv.CreateShortCode(context.Background(), "https://example.com", "my-alias")
+		if !errors.Is(err, service.ErrUnauthorizedCustomCode) {
+			t.Fatalf("expected ErrUnauthorizedCustomCode, got %v", err)
+		}
+		if repo.createURLCalls != 0 {
+			t.Errorf("expected 0 repo calls, got %d", repo.createURLCalls)
+		}
+	})
+
+	t.Run("whitespace-only custom code falls back to random generation even for guest", func(t *testing.T) {
+		gen := &mockShortCodeGenerator{
+			GenerateShortCodeFunc: func() (string, error) {
+				return "Ab12Cd3", nil
+			},
+		}
+		repo := &mockURLRepository{
+			CreateURLFunc: func(ctx context.Context, arg repository.CreateURLParams) (repository.CreateURLRow, error) {
+				return repository.CreateURLRow{ShortCode: arg.ShortCode, ExpiresAt: arg.ExpiresAt}, nil
+			},
+		}
+		srv := service.NewURLService(repo, gen)
+
+		res, err := srv.CreateShortCode(context.Background(), "https://example.com", "   ")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.ShortCode != "Ab12Cd3" {
+			t.Errorf("expected generated short code 'Ab12Cd3', got %q", res.ShortCode)
+		}
+	})
+
+	invalidCodes := []struct {
+		name string
+		code string
+	}{
+		{"too short (2 chars)", "ab"},
+		{"too long (33 chars)", "abcdefghijklmnopqrstuvwxyz0123456"},
+		{"starts with hyphen", "-abc"},
+		{"ends with hyphen", "abc-"},
+		{"starts with underscore", "_abc"},
+		{"ends with underscore", "abc_"},
+		{"contains slash", "abc/def"},
+		{"contains dot", "abc.def"},
+		{"contains space", "abc def"},
+		{"contains special char", "abc@def"},
+	}
+	for _, tc := range invalidCodes {
+		t.Run("invalid custom code: "+tc.name, func(t *testing.T) {
+			repo := &mockURLRepository{}
+			srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+			_, err := srv.CreateShortCode(authCtx, "https://example.com", tc.code)
+			if !errors.Is(err, service.ErrInvalidCustomCode) {
+				t.Fatalf("expected ErrInvalidCustomCode for %q, got %v", tc.code, err)
+			}
+			if repo.createURLCalls != 0 {
+				t.Errorf("expected 0 repo calls, got %d", repo.createURLCalls)
+			}
+		})
+	}
+
+	reservedCodes := []string{"login", "LOGIN", "Signup", "api", "API", "docs", "Docs", "assets", "admin", "healthz"}
+	for _, code := range reservedCodes {
+		t.Run("reserved custom code: "+code, func(t *testing.T) {
+			repo := &mockURLRepository{}
+			srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+			_, err := srv.CreateShortCode(authCtx, "https://example.com", code)
+			if !errors.Is(err, service.ErrReservedShortCode) {
+				t.Fatalf("expected ErrReservedShortCode for %q, got %v", code, err)
+			}
+			if repo.createURLCalls != 0 {
+				t.Errorf("expected 0 repo calls, got %d", repo.createURLCalls)
+			}
+		})
+	}
+
+	t.Run("duplicate custom code returns ErrShortCodeAlreadyTaken without retrying", func(t *testing.T) {
+		repo := &mockURLRepository{
+			CreateURLFunc: func(ctx context.Context, arg repository.CreateURLParams) (repository.CreateURLRow, error) {
+				return repository.CreateURLRow{}, &pgconn.PgError{
+					Code:           "23505",
+					ConstraintName: "urls_short_code_unique",
+				}
+			},
+		}
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+		_, err := srv.CreateShortCode(authCtx, "https://example.com", "taken-alias")
+		if !errors.Is(err, service.ErrShortCodeAlreadyTaken) {
+			t.Fatalf("expected ErrShortCodeAlreadyTaken, got %v", err)
+		}
+		if repo.createURLCalls != 1 {
+			t.Errorf("expected exactly 1 CreateURL call without retries, got %d", repo.createURLCalls)
+		}
+	})
+}
+
+func TestURLService_UpdateURLByShortCode(t *testing.T) {
+	userID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	createdAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	t.Run("successfully updates destination URL for owned short code", func(t *testing.T) {
+		var capturedArg repository.UpdateURLByShortCodeParams
+		repo := &mockURLRepository{
+			UpdateURLByShortCodeFunc: func(ctx context.Context, arg repository.UpdateURLByShortCodeParams) (repository.UpdateURLByShortCodeRow, error) {
+				capturedArg = arg
+				return repository.UpdateURLByShortCodeRow{
+					OriginalUrl: arg.OriginalUrl,
+					ShortCode:   arg.ShortCode,
+					CreatedAt:   pgtype.Timestamptz{Time: createdAt, Valid: true},
+					ClickCount:  15,
+				}, nil
+			},
+		}
+
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+		updated, err := srv.UpdateURLByShortCode(context.Background(), "  my-link  ", "  https://updated.example.com/new  ", userID)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if capturedArg.ShortCode != "my-link" {
+			t.Errorf("expected trimmed short code 'my-link', got %q", capturedArg.ShortCode)
+		}
+		if capturedArg.OriginalUrl != "https://updated.example.com/new" {
+			t.Errorf("expected trimmed URL, got %q", capturedArg.OriginalUrl)
+		}
+		if !capturedArg.UserID.Valid || capturedArg.UserID.Bytes != userID {
+			t.Errorf("expected UserID %v, got %v", userID, capturedArg.UserID.Bytes)
+		}
+		if updated.OriginalURL != "https://updated.example.com/new" || updated.ShortCode != "my-link" || updated.ClickCount != 15 || !updated.CreatedAt.Equal(createdAt) {
+			t.Errorf("unexpected updated UserURL: %+v", updated)
+		}
+	})
+
+	t.Run("returns ErrInvalidUserID when userID is uuid.Nil", func(t *testing.T) {
+		repo := &mockURLRepository{}
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+		_, err := srv.UpdateURLByShortCode(context.Background(), "my-link", "https://example.com", uuid.Nil)
+		if !errors.Is(err, service.ErrInvalidUserID) {
+			t.Fatalf("expected ErrInvalidUserID, got %v", err)
+		}
+		if repo.updateURLByShortCodeCalls != 0 {
+			t.Errorf("expected 0 repo calls, got %d", repo.updateURLByShortCodeCalls)
+		}
+	})
+
+	t.Run("returns ErrNoURLFound when shortCode is blank", func(t *testing.T) {
+		repo := &mockURLRepository{}
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+		_, err := srv.UpdateURLByShortCode(context.Background(), "   ", "https://example.com", userID)
+		if !errors.Is(err, service.ErrNoURLFound) {
+			t.Fatalf("expected ErrNoURLFound, got %v", err)
+		}
+		if repo.updateURLByShortCodeCalls != 0 {
+			t.Errorf("expected 0 repo calls, got %d", repo.updateURLByShortCodeCalls)
+		}
+	})
+
+	t.Run("rejects invalid scheme and private hosts", func(t *testing.T) {
+		repo := &mockURLRepository{}
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+		if _, err := srv.UpdateURLByShortCode(context.Background(), "my-link", "ftp://example.com", userID); !errors.Is(err, service.ErrInvalidURLScheme) {
+			t.Fatalf("expected ErrInvalidURLScheme, got %v", err)
+		}
+		if _, err := srv.UpdateURLByShortCode(context.Background(), "my-link", "http://127.0.0.1/secret", userID); !errors.Is(err, service.ErrNoHost) {
+			t.Fatalf("expected ErrNoHost, got %v", err)
+		}
+		if repo.updateURLByShortCodeCalls != 0 {
+			t.Errorf("expected 0 repo calls, got %d", repo.updateURLByShortCodeCalls)
+		}
+	})
+
+	t.Run("returns ErrNoURLFound when URL does not exist or belongs to another user", func(t *testing.T) {
+		repo := &mockURLRepository{
+			UpdateURLByShortCodeFunc: func(ctx context.Context, arg repository.UpdateURLByShortCodeParams) (repository.UpdateURLByShortCodeRow, error) {
+				return repository.UpdateURLByShortCodeRow{}, pgx.ErrNoRows
+			},
+		}
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+		_, err := srv.UpdateURLByShortCode(context.Background(), "other-link", "https://example.com", userID)
+		if !errors.Is(err, service.ErrNoURLFound) {
+			t.Fatalf("expected ErrNoURLFound, got %v", err)
+		}
+	})
+
+	t.Run("propagates unexpected repository error", func(t *testing.T) {
+		dbErr := errors.New("connection reset")
+		repo := &mockURLRepository{
+			UpdateURLByShortCodeFunc: func(ctx context.Context, arg repository.UpdateURLByShortCodeParams) (repository.UpdateURLByShortCodeRow, error) {
+				return repository.UpdateURLByShortCodeRow{}, dbErr
+			},
+		}
+		srv := service.NewURLService(repo, &mockShortCodeGenerator{})
+
+		_, err := srv.UpdateURLByShortCode(context.Background(), "my-link", "https://example.com", userID)
 		if err == nil || !errors.Is(err, dbErr) {
 			t.Fatalf("expected error wrapping dbErr, got %v", err)
 		}

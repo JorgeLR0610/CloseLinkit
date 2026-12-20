@@ -38,3 +38,9 @@ RETURNING short_code;
 -- name: DeleteURLByShortCode :execrows
 DELETE FROM urls
 WHERE short_code = $1 AND user_id = $2;
+
+-- name: UpdateURLByShortCode :one
+UPDATE urls
+SET original_url = $1
+WHERE short_code = $2 AND user_id = $3
+RETURNING original_url, short_code, created_at, click_count;
