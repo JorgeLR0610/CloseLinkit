@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type URLRepository interface {
 	DeleteExpiredURLs(ctx context.Context) error
 	ClaimURLsByShortCodes(ctx context.Context, arg repository.ClaimURLsByShortCodesParams) ([]string, error)
 	DeleteURLByShortCode(ctx context.Context, arg repository.DeleteURLByShortCodeParams) (int64, error)
+	UpdateURLByShortCode(ctx context.Context, arg repository.UpdateURLByShortCodeParams) (repository.UpdateURLByShortCodeRow, error)
 }
 
 type CreatedURL struct {
@@ -49,8 +51,38 @@ var ErrNoHost = errors.New("invalid host")
 var ErrInvalidURL = errors.New("invalid URL")
 var ErrNoURLFound = errors.New("short URL not found")
 var ErrInvalidUserID = errors.New("invalid user ID")
+var ErrUnauthorizedCustomCode = errors.New("authentication is required to use a custom short code")
+var ErrInvalidCustomCode = errors.New("custom short code must be 3-32 characters using letters, numbers, hyphens, or underscores, starting and ending with a letter or number")
+var ErrReservedShortCode = errors.New("this custom short code is reserved")
+var ErrShortCodeAlreadyTaken = errors.New("this custom short code is already in use")
 
 var ErrCouldNotGenerateUniqueShortCode = errors.New("could not generate unique short code")
+
+var customCodeRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}[a-zA-Z0-9]$`)
+
+var reservedShortCodes = map[string]struct{}{
+	"api":        {},
+	"docs":       {},
+	"login":      {},
+	"signup":     {},
+	"register":   {},
+	"logout":     {},
+	"auth":       {},
+	"oauth":      {},
+	"assets":     {},
+	"static":     {},
+	"urls":       {},
+	"shorten":    {},
+	"stats":      {},
+	"admin":      {},
+	"dashboard":  {},
+	"settings":   {},
+	"profile":    {},
+	"health":     {},
+	"healthz":    {},
+	"metrics":    {},
+	"well-known": {},
+}
 
 const uniqueViolation = "23505"
 
@@ -93,24 +125,52 @@ func isValidHost(hostname string) bool {
 	return true
 }
 
-func (s *URLService) CreateShortCode(ctx context.Context, originalURL string) (CreatedURL, error) {
-	parsedURL, err := url.Parse(strings.TrimSpace(originalURL))
+func validateOriginalURL(rawURL string) (string, error) {
+	parsedURL, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return CreatedURL{}, ErrInvalidURL
+		return "", ErrInvalidURL
 	}
 
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return CreatedURL{}, ErrInvalidURLScheme
+		return "", ErrInvalidURLScheme
 	}
 
 	if !isValidHost(parsedURL.Hostname()) {
-		return CreatedURL{}, ErrNoHost
+		return "", ErrNoHost
+	}
+
+	return parsedURL.String(), nil
+}
+
+func validateCustomCode(code string) error {
+	if !customCodeRegex.MatchString(code) {
+		return ErrInvalidCustomCode
+	}
+
+	if _, reserved := reservedShortCodes[strings.ToLower(code)]; reserved {
+		return ErrReservedShortCode
+	}
+
+	return nil
+}
+
+func (s *URLService) CreateShortCode(ctx context.Context, originalURL string, customCode string) (CreatedURL, error) {
+	trimmedCode := strings.TrimSpace(customCode)
+	userID, isAuthenticated := UserIDFromContext(ctx)
+
+	if trimmedCode != "" && !isAuthenticated {
+		return CreatedURL{}, ErrUnauthorizedCustomCode
+	}
+
+	validURL, err := validateOriginalURL(originalURL)
+	if err != nil {
+		return CreatedURL{}, err
 	}
 
 	var userUUID pgtype.UUID
 	var expiresAt pgtype.Timestamptz
 
-	if userID, ok := UserIDFromContext(ctx); ok {
+	if isAuthenticated {
 		userUUID = pgtype.UUID{Bytes: userID, Valid: true}
 		expiresAt = pgtype.Timestamptz{Valid: false}
 	} else {
@@ -118,6 +178,37 @@ func (s *URLService) CreateShortCode(ctx context.Context, originalURL string) (C
 			Time:  time.Now().Add(7 * 24 * time.Hour),
 			Valid: true,
 		}
+	}
+
+	if trimmedCode != "" {
+		if err := validateCustomCode(trimmedCode); err != nil {
+			return CreatedURL{}, err
+		}
+
+		createdURL, err := s.repo.CreateURL(ctx, repository.CreateURLParams{
+			OriginalUrl: validURL,
+			ShortCode:   trimmedCode,
+			UserID:      userUUID,
+			ExpiresAt:   expiresAt,
+		})
+		if err != nil {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+				if pgErr.SQLState() == uniqueViolation && pgErr.ConstraintName == "urls_short_code_unique" {
+					return CreatedURL{}, ErrShortCodeAlreadyTaken
+				}
+			}
+			return CreatedURL{}, fmt.Errorf("could not insert URL to database: %w", err)
+		}
+
+		var exp *time.Time
+		if createdURL.ExpiresAt.Valid {
+			exp = &createdURL.ExpiresAt.Time
+		}
+
+		return CreatedURL{
+			ShortCode: createdURL.ShortCode,
+			ExpiresAt: exp,
+		}, nil
 	}
 
 	// Try to create and store short code, up to the defined number of attempts
@@ -128,7 +219,7 @@ func (s *URLService) CreateShortCode(ctx context.Context, originalURL string) (C
 		}
 
 		createdURL, err := s.repo.CreateURL(ctx, repository.CreateURLParams{
-			OriginalUrl: parsedURL.String(),
+			OriginalUrl: validURL,
 			ShortCode:   shortCode,
 			UserID:      userUUID,
 			ExpiresAt:   expiresAt,
@@ -318,4 +409,39 @@ func (s *URLService) DeleteURLByShortCode(ctx context.Context, shortCode string,
 	}
 
 	return nil
+}
+
+func (s *URLService) UpdateURLByShortCode(ctx context.Context, shortCode string, newOriginalURL string, userID uuid.UUID) (UserURL, error) {
+	if userID == uuid.Nil {
+		return UserURL{}, ErrInvalidUserID
+	}
+
+	trimmedCode := strings.TrimSpace(shortCode)
+	if trimmedCode == "" {
+		return UserURL{}, ErrNoURLFound
+	}
+
+	validURL, err := validateOriginalURL(newOriginalURL)
+	if err != nil {
+		return UserURL{}, err
+	}
+
+	row, err := s.repo.UpdateURLByShortCode(ctx, repository.UpdateURLByShortCodeParams{
+		OriginalUrl: validURL,
+		ShortCode:   trimmedCode,
+		UserID:      pgtype.UUID{Bytes: userID, Valid: true},
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return UserURL{}, ErrNoURLFound
+		}
+		return UserURL{}, fmt.Errorf("could not update URL: %w", err)
+	}
+
+	return UserURL{
+		OriginalURL: row.OriginalUrl,
+		ShortCode:   row.ShortCode,
+		CreatedAt:   row.CreatedAt.Time,
+		ClickCount:  int(row.ClickCount),
+	}, nil
 }

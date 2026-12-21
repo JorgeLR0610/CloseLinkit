@@ -200,6 +200,15 @@ func main() {
 		),
 	)
 
+	mux.Handle(
+		"PATCH /api/v1/urls/{shortCode}",
+		middleware.RequestLogging(logger)(
+			middleware.RequireAuth(authSvc, logger)(
+				http.HandlerFunc(urlsHandler.HandlerUpdateURL),
+			),
+		),
+	)
+
 	// Auth endpoints
 	mux.Handle(
 		"POST /api/v1/auth/register",

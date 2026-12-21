@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { shortenURL, getURLStats, claimURLs, claimStoredURLs, deleteURL } from "./urls";
+import { shortenURL, getURLStats, claimURLs, claimStoredURLs, deleteURL, updateURL } from "./urls";
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || "";
 
@@ -246,5 +246,100 @@ describe("urls service", () => {
     );
 
     await expect(deleteURL("anyCode", "invalid-token")).rejects.toThrow("Unauthorized");
+  });
+
+  it("shortenURL includes custom_code in payload when provided and trims whitespace", async () => {
+    let capturedBody: unknown = null;
+    let capturedAuthHeader: string | null = null;
+
+    server.use(
+      http.post(`${baseURL}/api/v1/shorten`, async ({ request }) => {
+        capturedAuthHeader = request.headers.get("Authorization");
+        capturedBody = await request.json();
+        return HttpResponse.json(
+          {
+            short_url: "http://localhost:8080/my-alias",
+            expires_at: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const result = await shortenURL("https://example.com/custom", "my-jwt", "  my-alias  ");
+    expect(capturedAuthHeader).toBe("Bearer my-jwt");
+    expect(capturedBody).toEqual({
+      url: "https://example.com/custom",
+      custom_code: "my-alias",
+    });
+    expect(result).toEqual({
+      shortURL: "http://localhost:8080/my-alias",
+      expiresAt: null,
+    });
+  });
+
+  it("shortenURL throws backend error on 409 Conflict for duplicate custom_code", async () => {
+    server.use(
+      http.post(`${baseURL}/api/v1/shorten`, () => {
+        return HttpResponse.json(
+          { error: "this custom short code is already in use" },
+          { status: 409 },
+        );
+      }),
+    );
+
+    await expect(shortenURL("https://example.com/custom", "my-jwt", "taken-alias")).rejects.toThrow(
+      "this custom short code is already in use",
+    );
+  });
+
+  it("updateURL sends PATCH request with Authorization header and returns updated item", async () => {
+    let capturedAuthHeader: string | null = null;
+    let capturedCode: string | null = null;
+    let capturedBody: unknown = null;
+
+    server.use(
+      http.patch(`${baseURL}/api/v1/urls/:shortCode`, async ({ request, params }) => {
+        capturedAuthHeader = request.headers.get("Authorization");
+        capturedCode = params.shortCode as string;
+        capturedBody = await request.json();
+        return HttpResponse.json({
+          original_url: "https://updated.example.com/target",
+          short_code: "my-alias",
+          short_url: "http://localhost:8080/my-alias",
+          created_at: "2026-12-01T10:00:00Z",
+          click_count: 7,
+        });
+      }),
+    );
+
+    const updated = await updateURL(
+      "http://localhost:8080/my-alias",
+      "https://updated.example.com/target",
+      "edit-token",
+    );
+
+    expect(capturedAuthHeader).toBe("Bearer edit-token");
+    expect(capturedCode).toBe("my-alias");
+    expect(capturedBody).toEqual({ url: "https://updated.example.com/target" });
+    expect(updated).toEqual({
+      original_url: "https://updated.example.com/target",
+      short_code: "my-alias",
+      short_url: "http://localhost:8080/my-alias",
+      created_at: "2026-12-01T10:00:00Z",
+      click_count: 7,
+    });
+  });
+
+  it("updateURL throws error on 404 Not Found response", async () => {
+    server.use(
+      http.patch(`${baseURL}/api/v1/urls/:shortCode`, () => {
+        return HttpResponse.json({ error: "Not found" }, { status: 404 });
+      }),
+    );
+
+    await expect(
+      updateURL("missingCode", "https://updated.example.com", "edit-token"),
+    ).rejects.toThrow("Not found");
   });
 });

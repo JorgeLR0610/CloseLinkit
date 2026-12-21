@@ -161,4 +161,56 @@ describe("URLListItem Component", () => {
       expect(deleteBtn).not.toBeDisabled();
     });
   });
+
+  it("does not render Edit button when onEdit is not provided", () => {
+    render(<URLListItem item={item} />);
+    expect(screen.queryByRole("button", { name: /edit url/i })).not.toBeInTheDocument();
+  });
+
+  it("opens edit panel, validates invalid URL, and saves valid URL via onEdit", async () => {
+    const onEditMock = vi.fn().mockResolvedValue(true);
+    render(<URLListItem item={item} isAuthenticated={true} onEdit={onEditMock} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /edit url/i }));
+
+    const input = screen.getByLabelText("Destination URL");
+    expect(input).toHaveValue(item.originalURL);
+
+    // Invalid URL rejected client-side
+    fireEvent.change(input, { target: { value: "http://localhost:3000" } });
+    fireEvent.click(screen.getByRole("button", { name: /save url/i }));
+    expect(onEditMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/invalid or malformed/i);
+
+    // Valid URL calls onEdit and closes panel on true
+    fireEvent.change(input, { target: { value: "https://updated.example.com/new-page" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /save url/i }));
+
+    await waitFor(() => {
+      expect(onEditMock).toHaveBeenCalledWith(
+        item.shortURL,
+        "https://updated.example.com/new-page",
+      );
+      expect(screen.queryByLabelText("Destination URL")).not.toBeInTheDocument();
+    });
+  });
+
+  it("keeps edit panel open when onEdit returns false and closes on Cancel or Escape", async () => {
+    const onEditMock = vi.fn().mockResolvedValue(false);
+    render(<URLListItem item={item} isAuthenticated={true} onEdit={onEditMock} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /edit url/i }));
+    const input = screen.getByLabelText("Destination URL");
+    fireEvent.change(input, { target: { value: "https://updated.example.com/fail" } });
+    fireEvent.click(screen.getByRole("button", { name: /save url/i }));
+
+    await waitFor(() => {
+      expect(onEditMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByLabelText("Destination URL")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByLabelText("Destination URL")).not.toBeInTheDocument();
+  });
 });

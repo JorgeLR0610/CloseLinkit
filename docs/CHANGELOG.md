@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.5.0 (released)
+- Added destination URL editing (`PATCH /api/v1/urls/{shortCode}`) and optional custom short codes (`custom_code` on `POST /api/v1/shorten`, 3–32 chars) for authenticated users, backed by Goose migration `006_expand_short_code_length.sql`, inline UI controls, and updated Nginx routing (ADR 0015).
+
 ## v0.4.3 (released)
 - Fixed the `deploy` job condition in `.github/workflows/docker-publish.yaml` to explicitly check `!cancelled()`, `needs.api.result == 'success'`, and `needs.frontend.result == 'success'` on `v*.*.*` tag pushes, preventing skipped deployments caused by skipped PR path-filter jobs.
 

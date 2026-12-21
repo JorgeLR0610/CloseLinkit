@@ -182,3 +182,35 @@ func (q *Queries) IncrementClickCount(ctx context.Context, shortCode string) err
 	_, err := q.db.Exec(ctx, incrementClickCount, shortCode)
 	return err
 }
+
+const updateURLByShortCode = `-- name: UpdateURLByShortCode :one
+UPDATE urls
+SET original_url = $1
+WHERE short_code = $2 AND user_id = $3
+RETURNING original_url, short_code, created_at, click_count
+`
+
+type UpdateURLByShortCodeParams struct {
+	OriginalUrl string
+	ShortCode   string
+	UserID      pgtype.UUID
+}
+
+type UpdateURLByShortCodeRow struct {
+	OriginalUrl string
+	ShortCode   string
+	CreatedAt   pgtype.Timestamptz
+	ClickCount  int32
+}
+
+func (q *Queries) UpdateURLByShortCode(ctx context.Context, arg UpdateURLByShortCodeParams) (UpdateURLByShortCodeRow, error) {
+	row := q.db.QueryRow(ctx, updateURLByShortCode, arg.OriginalUrl, arg.ShortCode, arg.UserID)
+	var i UpdateURLByShortCodeRow
+	err := row.Scan(
+		&i.OriginalUrl,
+		&i.ShortCode,
+		&i.CreatedAt,
+		&i.ClickCount,
+	)
+	return i, err
+}

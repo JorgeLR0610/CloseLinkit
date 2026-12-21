@@ -10,7 +10,7 @@ import SignupPage from "./pages/SignupPage/SignupPage";
 import "./App.css";
 import type { URLItem } from "./types/url";
 import type { UserURLItem } from "./types/auth";
-import { shortenURL, deleteURL } from "./services/urls";
+import { shortenURL, deleteURL, updateURL } from "./services/urls";
 import { getUserURLs } from "./services/auth";
 import { useAuth } from "./context/useAuth";
 import toast from "react-hot-toast";
@@ -68,11 +68,13 @@ export function HomePage() {
     };
   }, [isAuthenticated, accessToken]);
 
-  const handleShortenURL = async (originalURL: string): Promise<boolean> => {
+  const handleShortenURL = async (originalURL: string, customCode?: string): Promise<boolean> => {
     if (!originalURL.trim()) return false;
 
     try {
-      const data = await shortenURL(originalURL, accessToken || undefined);
+      const data = customCode
+        ? await shortenURL(originalURL, accessToken || undefined, customCode)
+        : await shortenURL(originalURL, accessToken || undefined);
       setRecentURL(data.shortURL);
 
       if (isAuthenticated && accessToken) {
@@ -134,6 +136,27 @@ export function HomePage() {
     }
   };
 
+  const handleEditURL = async (shortURL: string, newOriginalURL: string): Promise<boolean> => {
+    if (!isAuthenticated || !accessToken) {
+      toast.error("Unauthorized");
+      return false;
+    }
+
+    const shortCode = shortURL.split("/").pop() || shortURL;
+
+    try {
+      const updated = await updateURL(shortCode, newOriginalURL, accessToken);
+      setUserURLs((prev) =>
+        prev.map((u) => (u.short_url === shortURL || u.short_code === shortCode ? updated : u)),
+      );
+      toast.success("URL updated!");
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update URL");
+      return false;
+    }
+  };
+
   const displayHistory: URLItem[] = isAuthenticated
     ? userURLs.map((u) => ({
         originalURL: u.original_url,
@@ -147,7 +170,7 @@ export function HomePage() {
   return (
     <>
       <main className="main-content">
-        <HeroSection onShorten={handleShortenURL} />
+        <HeroSection onShorten={handleShortenURL} isAuthenticated={isAuthenticated} />
         {recentURL && <RecentURLBox shortURL={recentURL} />}
         {displayHistory.length > 0 && (
           <URLList
@@ -155,6 +178,7 @@ export function HomePage() {
             isAuthenticated={isAuthenticated}
             accessToken={accessToken || undefined}
             onDelete={isAuthenticated ? handleDeleteURL : undefined}
+            onEdit={isAuthenticated ? handleEditURL : undefined}
           />
         )}
       </main>

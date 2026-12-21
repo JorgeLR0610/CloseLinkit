@@ -1,12 +1,15 @@
 import { useState } from "react";
+import type { SyntheticEvent } from "react";
 import { FaCalendarDays, FaHandPointer } from "react-icons/fa6";
 import CopyButton from "../CopyButton/CopyButton";
 import StatsButton from "../StatsButton/StatsButton";
 import type { URLStats, URLItem } from "../../types/url";
+import { isValidURL } from "../../utils/validation";
 
 interface Props {
   item: URLItem;
   onDelete?: (shortURL: string) => Promise<void> | void;
+  onEdit?: (shortURL: string, newOriginalURL: string) => Promise<boolean> | boolean;
   isAuthenticated?: boolean;
   accessToken?: string;
 }
@@ -14,11 +17,16 @@ interface Props {
 export default function URLListItem({
   item,
   onDelete,
+  onEdit,
   isAuthenticated = false,
   accessToken,
 }: Props) {
   const [displayedStats, setDisplayedStats] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editedURL, setEditedURL] = useState(item.originalURL);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [stats, setStats] = useState<URLStats | null>(() => {
     if (item.clickCount !== undefined && item.createdAt) {
       return {
@@ -44,6 +52,45 @@ export default function URLListItem({
       await onDelete(item.shortURL);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleOpenEdit = () => {
+    if (isEditing) {
+      setIsEditing(false);
+      setEditError(null);
+      return;
+    }
+    setEditedURL(item.originalURL);
+    setEditError(null);
+    setIsEditing(true);
+  };
+
+  const handleCancelEdit = () => {
+    setIsEditing(false);
+    setEditedURL(item.originalURL);
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async (e: SyntheticEvent) => {
+    e.preventDefault();
+    if (!onEdit || isSaving) return;
+
+    const trimmedURL = editedURL.trim();
+    if (!isValidURL(trimmedURL)) {
+      setEditError("The provided URL is invalid or malformed");
+      return;
+    }
+
+    setEditError(null);
+    setIsSaving(true);
+    try {
+      const ok = await onEdit(item.shortURL, trimmedURL);
+      if (ok) {
+        setIsEditing(false);
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -75,6 +122,17 @@ export default function URLListItem({
             />
           )}
 
+          {onEdit && (
+            <button
+              type="button"
+              onClick={handleOpenEdit}
+              className={`util-btns-small ${isEditing ? "active" : ""}`}
+              aria-label="Edit URL"
+            >
+              Edit
+            </button>
+          )}
+
           {onDelete && (
             <button
               type="button"
@@ -88,6 +146,54 @@ export default function URLListItem({
           )}
         </div>
       </div>
+
+      {onEdit && isEditing && (
+        <form
+          className="url-item-edit fade-in"
+          onSubmit={handleSaveEdit}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              handleCancelEdit();
+            }
+          }}
+        >
+          <div className="url-edit-row">
+            <input
+              type="text"
+              className="url-edit-input"
+              aria-label="Destination URL"
+              placeholder="https://example.com"
+              value={editedURL}
+              disabled={isSaving}
+              onChange={(e) => {
+                setEditedURL(e.target.value);
+                if (editError) setEditError(null);
+              }}
+            />
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="util-btns-small btn-save"
+              aria-label={isSaving ? "Saving URL" : "Save URL"}
+            >
+              {isSaving ? "Saving..." : "Save"}
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleCancelEdit}
+              className="util-btns-small"
+            >
+              Cancel
+            </button>
+          </div>
+          {editError && (
+            <p className="url-edit-error" role="alert">
+              {editError}
+            </p>
+          )}
+        </form>
+      )}
 
       {isAuthenticated && displayedStats && stats && (
         <div className="url-item-stats fade-in">

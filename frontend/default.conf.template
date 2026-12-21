@@ -41,8 +41,17 @@ server {
         proxy_pass http://${API_UPSTREAM};
     }
 
-    # Proxy 7-character Base62 short URLs to the backend redirection handler
-    location ~ "^/[a-zA-Z0-9]{7}$" {
+    # SPA client-side routes (exact match takes precedence over short-code regex)
+    location = /login {
+        try_files /index.html =404;
+    }
+
+    location = /signup {
+        try_files /index.html =404;
+    }
+
+    # Proxy short URLs (random 7-char Base62 or custom 3-32 char aliases) to the backend redirection handler
+    location ~ "^/[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}[a-zA-Z0-9]$" {
         proxy_pass http://${API_UPSTREAM};
     }
 

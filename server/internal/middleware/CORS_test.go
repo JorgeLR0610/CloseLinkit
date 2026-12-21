@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/JorgeLR0610/CloseLinkit/internal/middleware"
@@ -73,6 +74,13 @@ func TestCORSMiddleware(t *testing.T) {
 			}
 			if credHeader != expectedCred {
 				t.Errorf("expected Access-Control-Allow-Credentials header to be %q, got %q", expectedCred, credHeader)
+			}
+
+			if tt.expectedCORSHeader != "" {
+				methodsHeader := rr.Header().Get("Access-Control-Allow-Methods")
+				if !strings.Contains(methodsHeader, http.MethodPatch) {
+					t.Errorf("expected Access-Control-Allow-Methods to include PATCH, got %q", methodsHeader)
+				}
 			}
 
 			if rr.Code != tt.expectedStatus {

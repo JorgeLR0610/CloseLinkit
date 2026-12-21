@@ -35,7 +35,7 @@ Implements the REST API, business logic, security/auth primitives, and communica
 
 Provides the graphical user interface (GUI).
 - **Development**: Runs via Vite development server (`Dockerfile.dev`) with Hot Module Replacement (HMR).
-- **Production**: Packaged into a multi-stage Docker container (`frontend/Dockerfile`) using `nginxinc/nginx-unprivileged:1.30.5-alpine3.24` (ADR 0012). Nginx terminates TLS on port `8443` (`http2 on;`, TLSv1.2/TLSv1.3) using a Cloudflare Origin Certificate (ADR 0013), serves the compiled SPA assets (with 1-year immutable caching on `/assets/`), restores the client IP from `CF-Connecting-IP`, and acts as a reverse proxy forwarding `/api/`, short URLs (`~ "^/[a-zA-Z0-9]{7}$"`), and documentation (`/docs/`, `/openapi.yaml`) to the backend upstream (`API_UPSTREAM`).
+- **Production**: Packaged into a multi-stage Docker container (`frontend/Dockerfile`) using `nginxinc/nginx-unprivileged:1.30.5-alpine3.24` (ADR 0012). Nginx terminates TLS on port `8443` (`http2 on;`, TLSv1.2/TLSv1.3) using a Cloudflare Origin Certificate (ADR 0013), serves the compiled SPA assets (with 1-year immutable caching on `/assets/` and exact SPA route matches for `/login` and `/signup`), restores the client IP from `CF-Connecting-IP`, and acts as a reverse proxy forwarding `/api/`, short URLs (`~ "^/[a-zA-Z0-9][a-zA-Z0-9_-]{1,30}[a-zA-Z0-9]$"`, ADR 0015), and documentation (`/docs/`, `/openapi.yaml`) to the backend upstream (`API_UPSTREAM`).
 
 ### PostgreSQL
 
@@ -114,9 +114,10 @@ Logout
 ### Route protection
 | Route | Middleware | Behavior |
 |-------|-----------|----------|
-| `POST /api/v1/shorten` | `OptionalAuth` | Anonymous: URL expires in 7 days. Authenticated: permanent, owned by the user. |
+| `POST /api/v1/shorten` | `OptionalAuth` | Anonymous: URL expires in 7 days (random code only). Authenticated: permanent, owned by the user, optional `custom_code` (3–32 chars). |
 | `GET /api/v1/urls` | `RequireAuth` | Lists the authenticated user's URLs. |
 | `POST /api/v1/urls/claim` | `RequireAuth` | Transfers anonymous URLs to the user. |
+| `PATCH /api/v1/urls/{shortCode}` | `RequireAuth` | Updates the destination URL (`original_url`) of a shortened URL owned by the authenticated user. |
 | `DELETE /api/v1/urls/{shortCode}` | `RequireAuth` | Deletes a shortened URL owned by the authenticated user. |
 | `GET /api/v1/{shortCode}/stats` | `RequireAuth` | Retrieves access counts and statistics for a short code. |
 
@@ -164,13 +165,12 @@ The response follows the same path in reverse.
 ### Implemented
 - User authentication (JWT + refresh tokens), user accounts, per-user URL listing
 - Anonymous URL expiration (7 days) and claiming
-- User URL deletion (`DELETE /api/v1/urls/{shortCode}`) and protected analytics (`GET /api/v1/{shortCode}/stats`)
+- User URL editing (`PATCH /api/v1/urls/{shortCode}`), deletion (`DELETE /api/v1/urls/{shortCode}`), custom short URLs (ADR 0015), and protected analytics (`GET /api/v1/{shortCode}/stats`)
 - Hardened Distroless runtime image for API (ADR 0011) with embedded Goose migrations (`-migrate`)
 - Unprivileged Nginx runtime image for frontend with TLS termination and reverse proxy (ADR 0012, ADR 0013)
 
 ### Planned
-- Link editing (updating target URL)
-- Custom short URLs (user-specified aliases)
+- Per-link detailed analytics (click history / referrers)
 
 ## Infrastructure
 

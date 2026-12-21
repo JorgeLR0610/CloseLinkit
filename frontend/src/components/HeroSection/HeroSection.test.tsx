@@ -86,4 +86,70 @@ describe("HeroSection Component", () => {
       expect(toast.success).not.toHaveBeenCalled();
     });
   });
+
+  it("does not render custom alias input for unauthenticated users", () => {
+    render(<HeroSection onShorten={onShortenMock} isAuthenticated={false} />);
+
+    expect(screen.queryByPlaceholderText(/my-custom-link/i)).not.toBeInTheDocument();
+  });
+
+  it("renders custom alias input for authenticated users, submits custom code, and clears both inputs on success", async () => {
+    onShortenMock.mockResolvedValue(true);
+
+    render(<HeroSection onShorten={onShortenMock} isAuthenticated={true} />);
+    const urlInput = screen.getByPlaceholderText(/paste your link here/i);
+    const aliasInput = screen.getByPlaceholderText(/my-custom-link/i);
+    const submitButton = screen.getByRole("button", { name: /shorten url/i });
+
+    fireEvent.change(urlInput, { target: { value: "https://example.com/docs" } });
+    fireEvent.change(aliasInput, { target: { value: "  my-docs_1  " } });
+    fireEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(onShortenMock).toHaveBeenCalledWith("https://example.com/docs", "my-docs_1");
+      expect(urlInput).toHaveValue("");
+      expect(aliasInput).toHaveValue("");
+      expect(toast.success).toHaveBeenCalledWith("Short URL created!");
+    });
+  });
+
+  it("validates invalid and reserved custom aliases before calling onShorten", () => {
+    render(<HeroSection onShorten={onShortenMock} isAuthenticated={true} />);
+    const urlInput = screen.getByPlaceholderText(/paste your link here/i);
+    const aliasInput = screen.getByPlaceholderText(/my-custom-link/i);
+    const submitButton = screen.getByRole("button", { name: /shorten url/i });
+
+    fireEvent.change(urlInput, { target: { value: "https://example.com" } });
+    fireEvent.change(aliasInput, { target: { value: "ab" } });
+    fireEvent.click(submitButton);
+
+    expect(onShortenMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/3-32 characters/i);
+
+    fireEvent.change(aliasInput, { target: { value: "login" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.click(submitButton);
+    expect(onShortenMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/reserved/i);
+  });
+
+  it("keeps both URL and custom alias inputs when onShorten returns false", async () => {
+    onShortenMock.mockResolvedValue(false);
+
+    render(<HeroSection onShorten={onShortenMock} isAuthenticated={true} />);
+    const urlInput = screen.getByPlaceholderText(/paste your link here/i);
+    const aliasInput = screen.getByPlaceholderText(/my-custom-link/i);
+    const submitButton = screen.getByRole("button", { name: /shorten url/i });
+
+    fireEvent.change(urlInput, { target: { value: "https://example.com" } });
+    fireEvent.change(aliasInput, { target: { value: "taken-link" } });
+    fireEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(onShortenMock).toHaveBeenCalledWith("https://example.com", "taken-link");
+      expect(urlInput).toHaveValue("https://example.com");
+      expect(aliasInput).toHaveValue("taken-link");
+    });
+  });
 });
