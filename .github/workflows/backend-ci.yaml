@@ -35,6 +35,12 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v7
 
+      - name: Inspect go.mod
+        run: |
+          pwd
+          git rev-parse HEAD
+          grep -nE '^(go|toolchain) ' go.mod || true
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
