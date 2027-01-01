@@ -1,6 +1,8 @@
 module github.com/JorgeLR0610/CloseLinkit
 
-go 1.27.0
+go 1.26.2
+
+toolchain go1.26.12
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
